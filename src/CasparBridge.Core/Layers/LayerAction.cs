@@ -57,6 +57,22 @@ public sealed record SetLoop(bool Loop) : LayerAction
     public override string ToAmcp(AmcpTarget t) => $"CALL {t.Target} LOOP {(Loop ? 1 : 0)}";
 }
 
+/// <summary>
+/// LOADBG ch-l EMPTY [MIX n] AUTO: Caspar starts the transition to empty by itself n frames before the
+/// foreground clip ends, so the fade-out ends on the last frame.
+/// </summary>
+public sealed record ArmFadeOut(TimeSpan Fade) : LayerAction
+{
+    public override string ToAmcp(AmcpTarget t) =>
+        t.Frames(Fade) is var frames and > 0 ? $"LOADBG {t.Target} EMPTY MIX {frames} AUTO" : $"LOADBG {t.Target} EMPTY AUTO";
+}
+
+/// <summary>LOADBG ch-l EMPTY: replaces an armed fade-out, so the clip stays on its last frame.</summary>
+public sealed record DisarmFadeOut : LayerAction
+{
+    public override string ToAmcp(AmcpTarget t) => $"LOADBG {t.Target} EMPTY";
+}
+
 public sealed record Resume : LayerAction
 {
     public override string ToAmcp(AmcpTarget t) => $"RESUME {t.Target}";

@@ -24,6 +24,7 @@ internal sealed class FakeCaspar : IAsyncDisposable
 
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
     public volatile string[] Media = [];
+    public volatile bool ClsFails;
     public Channel<string> Commands { get; } = Channel.CreateUnbounded<string>();
 
     public async Task<string> NextCommandAsync(int timeoutMs = 3000)
@@ -61,6 +62,7 @@ internal sealed class FakeCaspar : IAsyncDisposable
             Commands.Writer.TryWrite(line);
             var reply = line switch
             {
+                "CLS" when ClsFails => "501 CLS FAILED\r\n",
                 "CLS" => "200 CLS OK\r\n" + string.Concat(Media.Select(m => $"\"{m}\"  MOVIE  1 20261212185206 100 1/25\r\n")) + "\r\n",
                 "INFO" => "200 INFO OK\r\n1 720p5000 PLAYING\r\n2 1080i5000 PLAYING\r\n\r\n",
                 _ => $"202 {line.Split(' ')[0]} OK\r\n",
@@ -222,5 +224,33 @@ public sealed class BridgeEngineTests : IAsyncLifetime
 
         Assert.Equal("MIXER 2-5 OPACITY 0", await _caspar.NextCommandAsync());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _caspar.NextCommandAsync(300));
+    }
+}
+
+public sealed class BridgeEngineClsFailureTests
+{
+    [Fact]
+    public async Task Failed_cls_on_connect_keeps_connection_and_index_loads_later()
+    {
+        await using var caspar = new FakeCaspar { Media = ["001_TEST/001_FIRST"], ClsFails = true };
+        var sacn = new FakeDmxInput();
+        var config = new BridgeConfig
+        {
+            Caspar = { Host = "127.0.0.1", Port = caspar.Port },
+            Layers = [new LayerConfig { Name = "A", Universe = 1, StartAddress = 1, CasparChannel = 1, CasparLayer = 10, DebounceMs = 0, ControlMixer = false }],
+        };
+        await using var engine = new BridgeEngine(config, new AmcpClient(), new Dictionary<DmxProtocol, IDmxInput> { [DmxProtocol.Sacn] = sacn })
+        {
+            ReconnectInterval = TimeSpan.FromMilliseconds(100),
+        };
+        engine.Start();
+        Assert.Equal("INFO", await caspar.NextCommandAsync());
+        Assert.Equal("CLS", await caspar.NextCommandAsync());   // 501: media scanner down
+
+        caspar.ClsFails = false;                                 // scanner started
+        sacn.Send(1, 1, 1, 1, 20);
+
+        Assert.Equal("CLS", await caspar.NextCommandAsync());   // refresh on the missing clip, no reconnect
+        Assert.Equal("PLAY 1-10 \"001_TEST/001_FIRST\"", await caspar.NextCommandAsync());
     }
 }

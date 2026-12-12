@@ -303,7 +303,16 @@ public sealed class BridgeEngine : IAsyncDisposable
                 _log.LogWarning("Unknown format of channel {Channel}, fades use {Fps} fps", channel, _config.Caspar.FallbackFps);
         }
 
-        await Library.RefreshAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await Library.RefreshAsync(ct).ConfigureAwait(false);
+        }
+        catch (AmcpCommandException ex)
+        {
+            // Caspar is up but CLS failed (e.g. the media scanner is not running). Stay connected:
+            // the index is refreshed again when a clip that is not in it is selected.
+            _log.LogWarning("Media index refresh failed: {Error}. Is the media scanner running?", ex.Message);
+        }
 
         lock (_sync)
         {

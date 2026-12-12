@@ -17,6 +17,9 @@ namespace CasparBridge.Core.Layers;
 /// otherwise PLAY "clip". Pause → PAUSE (only while playing). Stop → STOP. Clear → CLEAR.</item>
 /// <item>Loop and fade time are read when a clip is loaded; a loop change on a loaded clip sends CALL LOOP.
 /// They are not debounced.</item>
+/// <item>Play once: like play, but without looping, and with a fade-out armed in Caspar
+/// (LOADBG EMPTY MIX n AUTO) so that it ends on the last frame. Leaving play once for play disarms it;
+/// the loop channel applies again.</item>
 /// <item>MIXER values are exposed as <see cref="Mixer"/>; the engine sends changes (latest value wins).</item>
 /// </list>
 /// The controller tracks the layer state it believes Caspar has; it does not read it back.
@@ -46,6 +49,8 @@ public sealed class LayerController
 
     private string? _fgClip;
     private Foreground _fg = Foreground.Empty;
+    private bool _fgLoop;
+    private bool _armed;
     private Loaded? _bg;
 
     public LayerController(LayerConfig config, Func<MediaIndex> index)
@@ -78,12 +83,11 @@ public sealed class LayerController
         _fade = TimeSpan.FromSeconds(fixture[ChannelMap.FadeTime] * ChannelMap.FadeSecondsPerStep);
 
         List<LayerAction>? actions = null;
-        var loop = fixture[ChannelMap.Loop] >= 128;
-        if (loop != _loop)
+        _loop = fixture[ChannelMap.Loop] >= 128;
+        if (_fg != Foreground.Empty && !_armed && _loop != _fgLoop)
         {
-            _loop = loop;
-            if (_fg != Foreground.Empty)
-                (actions ??= []).Add(new SetLoop(loop));
+            (actions ??= []).Add(new SetLoop(_loop));
+            _fgLoop = _loop;
         }
 
         var inputs = new Inputs(fixture[ChannelMap.Bank], fixture[ChannelMap.Slot],
@@ -131,6 +135,7 @@ public sealed class LayerController
         _transport = Transport.NoChange;
         _fgClip = null;
         _fg = Foreground.Empty;
+        _fgLoop = _armed = false;
         _bg = null;
         Unresolved = null;
         return [new Clear()];
@@ -168,10 +173,12 @@ public sealed class LayerController
                 case Transport.Stop:
                     actions.Add(new Stop());
                     SetForeground(null, Foreground.Empty);
+                    _armed = false;
                     break;
                 case Transport.Clear:
                     actions.Add(new Clear());
                     SetForeground(null, Foreground.Empty);
+                    _armed = false;
                     _bg = null;
                     break;
                 case Transport.Pause when _fg == Foreground.Playing:
@@ -183,7 +190,7 @@ public sealed class LayerController
 
         var played = selectionChanged && LoadSelection(actions);
 
-        if (transportChanged && transport == Transport.Play && !played)
+        if (transportChanged && transport is Transport.Play or Transport.PlayOnce && !played)
             StartPlayback(actions);
 
         return actions;
@@ -198,19 +205,27 @@ public sealed class LayerController
 
         switch (_transport)
         {
-            case Transport.Play:
-                actions.Add(new PlayClip(clip, _loop, _fade));
-                SetForeground(clip.Name, Foreground.Playing);
+            case Transport.Play or Transport.PlayOnce:
+                actions.Add(new PlayClip(clip, ClipLoop, _fade));
+                SetForeground(clip.Name, Foreground.Playing, ClipLoop);
                 _bg = null;
+                _armed = false; // PLAY "clip" replaces the background
+                SyncFadeOut(actions);
                 return true;
             case Transport.Pause:
+                if (_armed)
+                {
+                    actions.Add(new DisarmFadeOut());
+                    _armed = false;
+                }
                 actions.Add(new LoadClip(clip, _loop));
-                SetForeground(clip.Name, Foreground.Paused);
+                SetForeground(clip.Name, Foreground.Paused, _loop);
                 _bg = null;
                 return false;
             default:
                 actions.Add(new LoadBackground(clip, _loop, _fade));
                 _bg = new Loaded(clip.Name, _loop, _fade);
+                _armed = false;
                 return false;
         }
     }
@@ -227,17 +242,51 @@ public sealed class LayerController
                 _fg = Foreground.Playing;
             }
             if (clip is null || _fg != Foreground.Empty)
+            {
+                SyncFadeOut(actions);
                 return;
+            }
         }
 
         // The background clip can be used only if it was prepared with the current loop and fade settings.
-        if (_bg is { } bg && Names.Equals(bg.Name, clip.Name) && bg.Loop == _loop && bg.Fade == _fade)
+        if (_bg is { } bg && Names.Equals(bg.Name, clip.Name) && bg.Loop == ClipLoop && bg.Fade == _fade)
             actions.Add(new PlayBackground(clip));
         else
-            actions.Add(new PlayClip(clip, _loop, _fade));
+            actions.Add(new PlayClip(clip, ClipLoop, _fade));
 
-        SetForeground(clip.Name, Foreground.Playing);
+        SetForeground(clip.Name, Foreground.Playing, ClipLoop);
         _bg = null;
+        _armed = false;
+        SyncFadeOut(actions);
+    }
+
+    /// <summary>Loop setting for a clip started now: play once never loops.</summary>
+    private bool ClipLoop => _transport != Transport.PlayOnce && _loop;
+
+    /// <summary>Arms the fade-out in play once, disarms it otherwise.</summary>
+    private void SyncFadeOut(List<LayerAction> actions)
+    {
+        var wanted = _transport == Transport.PlayOnce && _fg != Foreground.Empty;
+        if (wanted && !_armed)
+        {
+            if (_fgLoop)
+            {
+                actions.Add(new SetLoop(false));
+                _fgLoop = false;
+            }
+            actions.Add(new ArmFadeOut(_fade));
+            _armed = true;
+        }
+        else if (!wanted && _armed)
+        {
+            actions.Add(new DisarmFadeOut());
+            _armed = false;
+            if (_fg != Foreground.Empty && _fgLoop != _loop)
+            {
+                actions.Add(new SetLoop(_loop));
+                _fgLoop = _loop;
+            }
+        }
     }
 
     /// <summary>Resolves bank/slot; adds <see cref="ClipNotFound"/> (once per selection) when missing.</summary>
@@ -258,9 +307,10 @@ public sealed class LayerController
         return null;
     }
 
-    private void SetForeground(string? clip, Foreground state)
+    private void SetForeground(string? clip, Foreground state, bool loop = false)
     {
         _fgClip = clip;
         _fg = state;
+        _fgLoop = loop;
     }
 }

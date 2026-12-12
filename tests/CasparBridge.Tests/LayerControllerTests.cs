@@ -18,14 +18,16 @@ public class TransportChannelTests
     [InlineData(129, Transport.Stop)]
     [InlineData(130, Transport.Clear)]
     [InlineData(169, Transport.Clear)]
-    [InlineData(170, Transport.NoChange)]
+    [InlineData(170, Transport.PlayOnce)]
+    [InlineData(209, Transport.PlayOnce)]
+    [InlineData(210, Transport.NoChange)]
     [InlineData(255, Transport.NoChange)]
     public void Ranges(byte value, Transport expected) => Assert.Equal(expected, TransportChannel.FromDmx(value));
 }
 
 public class LayerControllerTests
 {
-    private const byte Play = 20, Pause = 60, Stop = 100, Clear = 140, NoChange = 0;
+    private const byte Play = 20, Pause = 60, Stop = 100, Clear = 140, Once = 190, NoChange = 0;
     private static readonly AmcpTarget Target = new("1-10", 50);
 
     private MediaIndex _index = Index("001_A/001_ONE", "001_A/002_TWO", "002_B/001_THREE");
@@ -299,5 +301,71 @@ public class LayerControllerTests
     {
         _index = Index("001_A/001_SAY \"HI\"");
         Assert.Equal(["PLAY 1-10 \"001_A/001_SAY \\\"HI\\\"\""], Set(1, 1, Play));
+    }
+
+    [Fact]
+    public void Play_once_plays_with_fade_and_arms_the_fade_out()
+    {
+        Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\" MIX 50", "LOADBG 1-10 EMPTY MIX 50 AUTO"], Set(1, 1, Once, fade: 10));
+    }
+
+    [Fact]
+    public void Play_once_ignores_loop_and_cuts_without_fade()
+    {
+        Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\"", "LOADBG 1-10 EMPTY AUTO"], Set(1, 1, Once, loop: 255));
+        Assert.Empty(Set(1, 1, Once, loop: 0));   // loop changes are ignored while armed
+        Assert.Empty(Set(1, 1, Once, loop: 255));
+    }
+
+    [Fact]
+    public void Play_to_play_once_stops_looping_and_arms()
+    {
+        Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\" LOOP"], Set(1, 1, Play, loop: 255));
+        Assert.Equal(["CALL 1-10 LOOP 0", "LOADBG 1-10 EMPTY MIX 25 AUTO"], Set(1, 1, Once, loop: 255, fade: 5));
+    }
+
+    [Fact]
+    public void Play_once_to_play_disarms_and_restores_loop()
+    {
+        Set(1, 1, Once, loop: 255);
+        Assert.Equal(["LOADBG 1-10 EMPTY", "CALL 1-10 LOOP 1"], Set(1, 1, Play, loop: 255));
+        Assert.Equal(["CALL 1-10 LOOP 0"], Set(1, 1, Play, loop: 0)); // loop channel works again
+    }
+
+    [Fact]
+    public void Play_once_new_slot_plays_and_arms_again()
+    {
+        Set(1, 1, Once);
+        Assert.Equal(["PLAY 1-10 \"001_A/002_TWO\"", "LOADBG 1-10 EMPTY AUTO"], Set(1, 2, Once));
+    }
+
+    [Fact]
+    public void Play_once_pause_and_resume_keep_the_fade_out()
+    {
+        Set(1, 1, Once);
+        Assert.Equal(["PAUSE 1-10"], Set(1, 1, Pause));
+        Assert.Equal(["RESUME 1-10"], Set(1, 1, Once));
+    }
+
+    [Fact]
+    public void Play_once_retriggers_after_stop()
+    {
+        Set(1, 1, Once);
+        Assert.Equal(["STOP 1-10"], Set(1, 1, Stop));
+        Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\"", "LOADBG 1-10 EMPTY AUTO"], Set(1, 1, Once));
+    }
+
+    [Fact]
+    public void Pause_with_new_slot_disarms_before_load()
+    {
+        Set(1, 1, Once);
+        Assert.Equal(["PAUSE 1-10", "LOADBG 1-10 EMPTY", "LOAD 1-10 \"001_A/002_TWO\""], Set(1, 2, Pause));
+    }
+
+    [Fact]
+    public void Play_once_from_background_clip_uses_play_and_arms()
+    {
+        Assert.Equal(["STOP 1-10", "LOADBG 1-10 \"001_A/001_ONE\""], Set(1, 1, Stop));
+        Assert.Equal(["PLAY 1-10", "LOADBG 1-10 EMPTY AUTO"], Set(1, 1, Once));
     }
 }

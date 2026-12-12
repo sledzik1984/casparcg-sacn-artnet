@@ -61,7 +61,7 @@ Desk (sACN / Art-Net)
 |----|----------|--------|
 | 1 | Bank | 0 = no change, 1–254 |
 | 2 | Slot | 0 = no change, 1–254 |
-| 3 | Transport | 0–9 no change · 10–49 play · 50–89 pause · 90–129 stop · 130–169 clear · 170–255 reserved (no change) |
+| 3 | Transport | 0–9 no change · 10–49 play · 50–89 pause · 90–129 stop · 130–169 clear · 170–209 play once · 210–255 reserved (no change) |
 | 4 | Opacity | 0–255 → 0–1 |
 | 5 | Volume | 0–255 → 0–1 |
 | 6 | Loop | 0–127 off · 128–255 on |
@@ -89,13 +89,22 @@ One fixture = one layer (Caspar channel + layer number). The number of fixtures 
 - **Edge triggering:** actions happen only on change. Bank/slot 0 and transport "no change" keep the previous value.
 - **New clip (bank/slot change):**
   - transport = play → `PLAY ch-l "clip" [LOOP] [MIX n]`,
+  - transport = play once → `PLAY ch-l "clip" [MIX n]` + `LOADBG ch-l EMPTY [MIX n] AUTO`,
   - transport = pause → `LOAD ch-l "clip" [LOOP]` (frozen first frame),
   - stop / clear / not set yet → `LOADBG ch-l "clip" [LOOP] [MIX n]` (ready, invisible).
 - **Transport:**
   - → play: `RESUME` when this clip is paused; `PLAY ch-l` (background → foreground) when it is waiting in the background with the current loop/fade settings; otherwise `PLAY ch-l "clip"`,
   - → pause: `PAUSE` (only while playing),
   - → stop: `STOP`,
-  - → clear: `CLEAR`.
+  - → clear: `CLEAR`,
+  - → play once: as play, then the fade-out is armed (see below).
+- **Play once** (fade in → play to the last frame → fade out), e.g. for key & fill on a DeckLink card:
+  - the clip is played without `LOOP`, with `MIX n` from the fade time channel,
+  - then `LOADBG ch-l EMPTY MIX n AUTO`: Caspar starts the fade to empty by itself n frames before the end, so the fade-out ends on the last frame (fade time 0 = cut to empty after the last frame),
+  - a playing clip switched from play to play once stops looping (`CALL ch-l LOOP 0`) and gets the fade-out armed; from play once to play the fade-out is disarmed (`LOADBG ch-l EMPTY`) and the loop channel applies again,
+  - pause / resume keep the armed fade-out; the fade-out length is the fade time at the moment it was armed,
+  - to play the same clip again, go through stop (or select another slot) and back to play once.
+  - Key & fill itself is set in Caspar's `casparcg.config` (DeckLink consumer `<keyer>external</keyer>`), not in the bridge.
 - **Loop:** applied when a clip is loaded; changing it on a loaded clip sends `CALL ch-l LOOP 0|1`.
 - **Fade time:** used as a `MIX` transition when a clip is played. Converted to frames using the channel's frame rate, read with `INFO` on connect (`fallbackFps` if unknown).
 - **MIXER:** opacity, volume, position + scale (`FILL`, around anchor 0.5 0.5) and rotation are sent only when they change. While a MIXER update waits in the queue, newer DMX values replace it (latest wins). After every (re)connect the full MIXER state is sent again.
@@ -160,7 +169,7 @@ Example `config.json`:
 
 1. ✅ AMCP client + `CLS` parser + bank/slot index (tested against sample responses).
 2. ✅ sACN input, one layer, bank + slot + transport.
-3. ✅ MIXER parameters (opacity, volume, position, scale, rotation; 16-bit), loop, fade time, Art-Net.
+3. ✅ MIXER parameters (opacity, volume, position, scale, rotation; 16-bit), loop, fade time, Art-Net, play once with fade-out.
 4. Several layers / Caspar channels, configuration in the UI (WPF).
 5. Automatic index refresh (polling + watcher).
 6. GDTF profile export (grandMA3), if needed.
@@ -171,7 +180,6 @@ Later:
 - Saturation (`MIXER SATURATION`), channel 16.
 - Blend mode (`MIXER BLEND`), channel 17.
 - Crop (`MIXER CROP`), channels 18–25.
-- Play mode "play once with fade-out": fade in, play to the last frame, fade out so that it ends on the last frame (e.g. for key & fill output on a DeckLink card). Planned as `PLAY … MIX n` followed by `LOADBG … EMPTY MIX n AUTO` (verified on 2.5.1, see below).
 - AMCP client: frame multi-line `201` responses (`INFO <channel>-<layer>` returns XML), currently not used by the bridge.
 - Art-Net discovery (ArtPollReply), for desks that send only to discovered nodes.
 - sACN per-address priority (start code 0xDD).
@@ -186,6 +194,8 @@ Later:
 - [x] MIXER defaults on 2.5.1: `FILL 0 0 1 1`, `ANCHOR 0 0`, `ROTATION 0`, `OPACITY 1`, `VOLUME 1`, `CROP 0 0 1 1` (edge coordinates).
 - [x] Live test (step 3): `ANCHOR`/`FILL`/`ROTATION`/`OPACITY`/`VOLUME` from 16-bit and 8-bit channels, `PLAY … MIX n`, `CALL … LOOP 0|1` on a playing clip, `PAUSE`/`RESUME`, Art-Net input on a second layer.
 - [x] `LOADBG <ch-l> EMPTY MIX <n> AUTO` starts the fade-out on its own before the end of the clip; the layer ends with a transparent `color` producer.
+- [x] Play once through the bridge: `PLAY … MIX 50` + `LOADBG … EMPTY MIX 50 AUTO` fades in, plays and fades out ending on the last frame; play → play once on a looping clip (`CALL LOOP 0` + arm) and back (`LOADBG … EMPTY` + `CALL LOOP 1`): the clip loops again and does not fade out.
+- [x] `CLS` needs the media scanner; without it Caspar answers `501 CLS FAILED` (after ~4 s).
 - [x] `INFO <channel>-<layer>` returns `201 INFO OK` followed by multi-line XML of the whole channel.
 - [x] A channel whose only consumers are `screen` (default `vsync false`) and `system-audio` has no clock and plays clips several times too fast (measured about 6×). With `<screen><vsync>true</vsync></screen>` playback runs in real time. A DeckLink consumer clocks the channel on its own.
 
