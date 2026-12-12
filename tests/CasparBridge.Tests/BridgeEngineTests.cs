@@ -60,7 +60,8 @@ internal sealed class FakeCaspar : IAsyncDisposable
         using var reader = new StreamReader(stream, Encoding.UTF8);
         while (await reader.ReadLineAsync(_cts.Token) is { } line)
         {
-            Commands.Writer.TryWrite(line);
+            // The reply is decided before the command is reported, so a test reacting to the command
+            // (e.g. changing ClsFails) cannot change the answer to it.
             var reply = line switch
             {
                 "CLS" when ClsFails => "501 CLS FAILED\r\n",
@@ -68,6 +69,7 @@ internal sealed class FakeCaspar : IAsyncDisposable
                 "INFO" => "200 INFO OK\r\n1 720p5000 PLAYING\r\n2 1080i5000 PLAYING\r\n\r\n",
                 _ => $"202 {line.Split(' ')[0]} OK\r\n",
             };
+            Commands.Writer.TryWrite(line);
             await stream.WriteAsync(Encoding.UTF8.GetBytes(reply), _cts.Token);
         }
     }
@@ -134,6 +136,12 @@ public sealed class BridgeEngineTests : IAsyncLifetime
         _engine.Start();
         Assert.Equal("INFO", await _caspar.NextCommandAsync()); // channel frame rates
         Assert.Equal("CLS", await _caspar.NextCommandAsync());  // initial index load
+
+        // The fake server has received CLS, but the engine may not have built the index from the answer yet.
+        // DMX arriving before that would (correctly) trigger another CLS and shift the expected commands.
+        for (var i = 0; i < 300 && _engine.Library.Current.Banks.Count == 0; i++)
+            await Task.Delay(10);
+        Assert.NotEmpty(_engine.Library.Current.Banks);
     }
 
     public async Task DisposeAsync()
