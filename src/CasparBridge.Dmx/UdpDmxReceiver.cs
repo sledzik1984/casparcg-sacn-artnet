@@ -59,7 +59,7 @@ public abstract class UdpDmxReceiver : IDmxInput
         _socket = socket;
         Configure(socket);
 
-        Log.LogInformation("{Protocol}: nasłuch na porcie {Port}, universe {Universes}",
+        Log.LogInformation("{Protocol}: listening on port {Port}, universe {Universes}",
             Protocol, LocalPort, string.Join(", ", Universes.Order()));
 
         _ = Task.Run(() => ReceiveLoopAsync(socket, _cts.Token));
@@ -81,7 +81,7 @@ public abstract class UdpDmxReceiver : IDmxInput
             catch (ObjectDisposedException) { break; }
             catch (SocketException ex)
             {
-                Log.LogWarning("{Protocol}: błąd odbioru: {Error}", Protocol, ex.Message);
+                Log.LogWarning("{Protocol}: receive error: {Error}", Protocol, ex.Message);
                 continue;
             }
 
@@ -100,10 +100,10 @@ public abstract class UdpDmxReceiver : IDmxInput
 
                 var hasSignal = _merger.HasSignal(packet.Universe);
                 if (!hadSignal && hasSignal)
-                    Log.LogInformation("{Protocol}: sygnał na universe {Universe} od \"{Source}\" (priorytet {Priority})",
+                    Log.LogInformation("{Protocol}: signal on universe {Universe} from \"{Source}\" (priority {Priority})",
                         Protocol, packet.Universe, packet.SourceName, packet.Priority);
                 else if (hadSignal && !hasSignal)
-                    Log.LogWarning("{Protocol}: brak sygnału na universe {Universe} (\"{Source}\" zakończył strumień)",
+                    Log.LogWarning("{Protocol}: signal lost on universe {Universe} (\"{Source}\" terminated the stream)",
                         Protocol, packet.Universe, packet.SourceName);
                 Raise(Snapshot(packet.Universe));
             }
@@ -123,7 +123,7 @@ public abstract class UdpDmxReceiver : IDmxInput
                     {
                         var u = Snapshot(universe);
                         if (!u.HasSignal)
-                            Log.LogWarning("{Protocol}: brak sygnału na universe {Universe}", Protocol, u.Universe);
+                            Log.LogWarning("{Protocol}: signal lost on universe {Universe}", Protocol, u.Universe);
                         Raise(u);
                     }
                 }
@@ -143,7 +143,7 @@ public abstract class UdpDmxReceiver : IDmxInput
         }
         catch (Exception ex)
         {
-            Log.LogError(ex, "{Protocol}: błąd w obsłudze universe {Universe}", Protocol, update.Universe);
+            Log.LogError(ex, "{Protocol}: error handling universe {Universe}", Protocol, update.Universe);
         }
     }
 

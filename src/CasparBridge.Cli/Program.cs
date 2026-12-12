@@ -49,11 +49,11 @@ static async Task<int> RunAsync(Dictionary<string, string> options)
     try
     {
         var config = BridgeConfig.LoadOrCreate(configPath);
-        Log.Information("Konfiguracja: {Path}", configPath);
+        Log.Information("Config: {Path}", configPath);
         foreach (var l in config.Layers)
-            Log.Information("Warstwa \"{Name}\": {Protocol} universe {Universe} adres {Address}–{End} → Caspar {Target}, debounce {Debounce} ms, utrata sygnału: {Loss}, mixer: {Mixer}",
+            Log.Information("Layer \"{Name}\": {Protocol} universe {Universe} address {Address}–{End} → Caspar {Target}, debounce {Debounce} ms, on signal loss: {Loss}, mixer: {Mixer}",
                 l.Name, l.Protocol, l.Universe, l.StartAddress, l.StartAddress + LayerConfig.Footprint - 1, l.Target,
-                l.DebounceMs, l.OnSignalLoss, l.ControlMixer ? "tak" : "nie");
+                l.DebounceMs, l.OnSignalLoss, l.ControlMixer ? "yes" : "no");
 
         using var loggers = new SerilogLoggerFactory(Log.Logger);
         var inputs = new Dictionary<DmxProtocol, IDmxInput>();
@@ -80,9 +80,9 @@ static async Task<int> RunAsync(Dictionary<string, string> options)
 
         var stop = new TaskCompletionSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.TrySetResult(); };
-        Log.Information("Działa. Ctrl+C kończy.");
+        Log.Information("Running. Press Ctrl+C to stop.");
         await stop.Task;
-        Log.Information("Zatrzymywanie...");
+        Log.Information("Stopping...");
         return 0;
     }
     finally
@@ -99,10 +99,10 @@ static async Task<int> SendAsync(Dictionary<string, string> options)
     var priority = byte.Parse(options.GetValueOrDefault("priority", "100"), CultureInfo.InvariantCulture);
     var seconds = double.Parse(options.GetValueOrDefault("seconds", "3"), CultureInfo.InvariantCulture);
     var port = int.Parse(options.GetValueOrDefault("port", (artNet ? ArtNetPacket.Port : SacnPacket.Port).ToString()), CultureInfo.InvariantCulture);
-    var values = ParseValues(options.GetValueOrDefault("values") ?? throw new ArgumentException("Brak --values, np. --values 1,2,20"));
+    var values = ParseValues(options.GetValueOrDefault("values") ?? throw new ArgumentException("Missing --values, e.g. --values 1,2,20"));
 
     if (start < 1 || start + values.Length - 1 > 512)
-        throw new ArgumentException("Wartości wychodzą poza universe.");
+        throw new ArgumentException("Values do not fit in the universe.");
 
     var data = new byte[512];
     values.CopyTo(data, start - 1);
@@ -126,7 +126,7 @@ static async Task<int> SendAsync(Dictionary<string, string> options)
                 terminate ? SacnOptions.StreamTerminated : SacnOptions.None, universe, 0, data));
     }
 
-    Console.WriteLine($"{(artNet ? "Art-Net" : "sACN")} → {endpoint}, universe {universe}, adres {start}: [{string.Join(", ", values)}], {seconds} s");
+    Console.WriteLine($"{(artNet ? "Art-Net" : "sACN")} → {endpoint}, universe {universe}, address {start}: [{string.Join(", ", values)}], {seconds} s");
     var until = DateTime.UtcNow.AddSeconds(seconds);
     while (DateTime.UtcNow < until)
     {
@@ -167,7 +167,7 @@ static Dictionary<string, string> ParseOptions(string[] args)
     for (var i = 0; i < args.Length; i++)
     {
         if (!args[i].StartsWith("--"))
-            throw new ArgumentException($"Nieoczekiwany argument: {args[i]}");
+            throw new ArgumentException($"Unexpected argument: {args[i]}");
         var key = args[i][2..];
         result[key] = i + 1 < args.Length && !args[i + 1].StartsWith("--") ? args[++i] : "true";
     }
@@ -177,10 +177,10 @@ static Dictionary<string, string> ParseOptions(string[] args)
 static int Usage()
 {
     Console.WriteLine("""
-        CasparBridge.Cli [run] [--config <plik.json>] [--verbose]
+        CasparBridge.Cli [run] [--config <file.json>] [--verbose]
         CasparBridge.Cli send --values 1,2,20,255,255,0,0,w32768 [--protocol sacn|artnet] [--universe N] [--start 1]
                               [--priority 100] [--seconds 3] [--target <ip>] [--interface <ip>]
-            wartości: bajty 0–255; wN = 16 bit (dwa kanały)
+            values: bytes 0–255; wN = 16-bit value (two channels, coarse + fine)
         """);
     return 1;
 }

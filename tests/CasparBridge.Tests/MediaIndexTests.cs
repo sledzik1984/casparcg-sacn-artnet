@@ -96,7 +96,7 @@ public class MediaIndexTests
 
         var issue = Assert.Single(index.Issues);
         Assert.Equal(MediaIssueKind.DuplicateSlot, issue.Kind);
-        Assert.Contains("kilku formatach", issue.Description);
+        Assert.Contains("several formats", issue.Description);
     }
 
     [Fact]

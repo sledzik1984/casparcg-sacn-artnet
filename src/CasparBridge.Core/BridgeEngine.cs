@@ -73,10 +73,10 @@ public sealed class BridgeEngine : IAsyncDisposable
         foreach (var protocol in _config.Layers.Select(l => l.Protocol).Distinct())
         {
             if (!_inputs.ContainsKey(protocol))
-                errors.Add($"Brak wejścia {protocol}");
+                errors.Add($"No input for {protocol}");
         }
         if (errors.Count > 0)
-            throw new InvalidOperationException("Błędna konfiguracja:\n" + string.Join("\n", errors));
+            throw new InvalidOperationException("Invalid configuration:\n" + string.Join("\n", errors));
 
         Library.Changed += _ => Post(l => l.Controller.Retry());
 
@@ -213,7 +213,7 @@ public sealed class BridgeEngine : IAsyncDisposable
 
     private async Task HandleMissingClipAsync(LayerController layer, ClipNotFound missing, CancellationToken ct)
     {
-        _log.LogInformation("[{Layer}] Bank {Bank:000} slot {Slot:000} nie ma w indeksie, odświeżam CLS",
+        _log.LogInformation("[{Layer}] Bank {Bank:000} slot {Slot:000} not in the index, refreshing CLS",
             layer.Config.Name, missing.Bank, missing.Slot);
         try
         {
@@ -222,14 +222,14 @@ public sealed class BridgeEngine : IAsyncDisposable
         }
         catch (AmcpException ex)
         {
-            _log.LogWarning("Odświeżenie indeksu nie powiodło się: {Error}", ex.Message);
+            _log.LogWarning("Index refresh failed: {Error}", ex.Message);
         }
 
         bool stillMissing;
         lock (_sync)
             stillMissing = layer.Unresolved == (missing.Bank, missing.Slot);
         if (stillMissing)
-            _log.LogWarning("[{Layer}] Brak klipu: bank {Bank:000} slot {Slot:000}", layer.Config.Name, missing.Bank, missing.Slot);
+            _log.LogWarning("[{Layer}] No clip: bank {Bank:000} slot {Slot:000}", layer.Config.Name, missing.Bank, missing.Slot);
     }
 
     /// <returns>True when Caspar answered with a 2xx code.</returns>
@@ -237,7 +237,7 @@ public sealed class BridgeEngine : IAsyncDisposable
     {
         if (!_amcp.IsConnected)
         {
-            _log.LogWarning("[{Layer}] Brak połączenia z Casparem, pominięto: {Command}", layer.Config.Name, command);
+            _log.LogWarning("[{Layer}] Not connected to Caspar, dropped: {Command}", layer.Config.Name, command);
             CommandSent?.Invoke(layer, command, null);
             return false;
         }
@@ -252,7 +252,7 @@ public sealed class BridgeEngine : IAsyncDisposable
         }
         catch (AmcpException ex)
         {
-            _log.LogWarning("[{Layer}] {Command} nie powiodło się: {Error}", layer.Config.Name, command, ex.Message);
+            _log.LogWarning("[{Layer}] {Command} failed: {Error}", layer.Config.Name, command, ex.Message);
             CommandSent?.Invoke(layer, command, null);
             return false;
         }
@@ -270,14 +270,14 @@ public sealed class BridgeEngine : IAsyncDisposable
                     try
                     {
                         await _amcp.ConnectAsync(_config.Caspar.Host, _config.Caspar.Port, ct).ConfigureAwait(false);
-                        _log.LogInformation("Połączono z CasparCG {Host}:{Port}", _config.Caspar.Host, _config.Caspar.Port);
+                        _log.LogInformation("Connected to CasparCG {Host}:{Port}", _config.Caspar.Host, _config.Caspar.Port);
                         reportedFailure = false;
                         await OnConnectedAsync(ct).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         if (!reportedFailure)
-                            _log.LogWarning("Brak połączenia z CasparCG {Host}:{Port}: {Error}. Ponawiam co {Interval} s",
+                            _log.LogWarning("Cannot connect to CasparCG {Host}:{Port}: {Error}. Retrying every {Interval} s",
                                 _config.Caspar.Host, _config.Caspar.Port, ex.Message, ReconnectInterval.TotalSeconds);
                         reportedFailure = true;
                     }
@@ -295,12 +295,12 @@ public sealed class BridgeEngine : IAsyncDisposable
         {
             _channelFps = ChannelFormats.ParseInfo(info.Data);
             foreach (var (channel, fps) in _channelFps)
-                _log.LogInformation("Kanał {Channel}: {Fps} fps", channel, fps);
+                _log.LogInformation("Channel {Channel}: {Fps} fps", channel, fps);
         }
         foreach (var channel in _config.Layers.Select(l => l.CasparChannel).Distinct())
         {
             if (!_channelFps.ContainsKey(channel))
-                _log.LogWarning("Nieznany format kanału {Channel}, fade liczony dla {Fps} fps", channel, _config.Caspar.FallbackFps);
+                _log.LogWarning("Unknown format of channel {Channel}, fades use {Fps} fps", channel, _config.Caspar.FallbackFps);
         }
 
         await Library.RefreshAsync(ct).ConfigureAwait(false);

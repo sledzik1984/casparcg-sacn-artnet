@@ -58,11 +58,11 @@ public sealed class SacnReceiver(SacnReceiverOptions options, ILogger<SacnReceiv
                 {
                     socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.AddMembership,
                         new MulticastOption(group, local));
-                    Log.LogDebug("sACN: dołączono do {Group} na {Interface}", group, local);
+                    Log.LogDebug("sACN: joined {Group} on {Interface}", group, local);
                 }
                 catch (SocketException ex)
                 {
-                    Log.LogWarning("sACN: nie można dołączyć do {Group} na {Interface}: {Error}", group, local, ex.Message);
+                    Log.LogWarning("sACN: cannot join {Group} on {Interface}: {Error}", group, local, ex.Message);
                 }
             }
         }

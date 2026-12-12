@@ -37,7 +37,7 @@ public sealed class MediaLibrary
             _lastFiles = files;
             _current = index;
 
-            _log.LogInformation("Indeks mediów: {Banks} banków, {Clips} klipów, {Issues} problemów",
+            _log.LogInformation("Media index: {Banks} banks, {Clips} clips, {Issues} issues",
                 index.Banks.Count, index.Banks.Values.Sum(b => b.Slots.Count), index.Issues.Count);
             foreach (var issue in index.Issues)
                 _log.LogWarning("Media: {Issue}", issue.Description);

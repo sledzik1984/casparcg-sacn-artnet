@@ -34,14 +34,14 @@ public sealed record MediaIssue(MediaIssueKind Kind, string Name, int? Bank = nu
 {
     public string Description => Kind switch
     {
-        MediaIssueKind.NoPrefix => $"Brak prefiksu NNN_: {Name}",
-        MediaIssueKind.OutOfRange => $"Numer poza zakresem 1–254: {Name}",
-        MediaIssueKind.NotInBank => $"Plik poza folderem banku: {Name}",
-        MediaIssueKind.NestedTooDeep => $"Plik w podfolderze banku (ignorowany): {Name}",
-        MediaIssueKind.DuplicateBank => $"Bank {Bank:000} zajęty przez {WinnerName}, folder {Name} pominięty",
+        MediaIssueKind.NoPrefix => $"Missing NNN_ prefix: {Name}",
+        MediaIssueKind.OutOfRange => $"Number out of range 1–254: {Name}",
+        MediaIssueKind.NotInBank => $"File outside a bank folder: {Name}",
+        MediaIssueKind.NestedTooDeep => $"File in a bank sub-folder (ignored): {Name}",
+        MediaIssueKind.DuplicateBank => $"Bank {Bank:000} taken by {WinnerName}, folder {Name} skipped",
         MediaIssueKind.DuplicateSlot when string.Equals(Name, WinnerName, StringComparison.OrdinalIgnoreCase)
-            => $"Bank {Bank:000} slot {Slot:000}: {Name} występuje wielokrotnie (ten sam plik w kilku formatach?)",
-        MediaIssueKind.DuplicateSlot => $"Bank {Bank:000} slot {Slot:000} zajęty przez {WinnerName}, {Name} pominięty",
+            => $"Bank {Bank:000} slot {Slot:000}: {Name} appears more than once (same clip in several formats?)",
+        MediaIssueKind.DuplicateSlot => $"Bank {Bank:000} slot {Slot:000} taken by {WinnerName}, {Name} skipped",
         _ => Name,
     };
 }

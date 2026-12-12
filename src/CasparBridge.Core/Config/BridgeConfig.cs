@@ -45,7 +45,7 @@ public sealed class LayerConfig
 {
     public static int Footprint => Layers.ChannelMap.Footprint;
 
-    public string Name { get; set; } = "Warstwa 1";
+    public string Name { get; set; } = "Layer 1";
     public DmxProtocol Protocol { get; set; } = DmxProtocol.Sacn;
     /// <summary>sACN universe 1–63999, or Art-Net port-address 0–32767 (Net·256 + SubNet·16 + Universe).</summary>
     public ushort Universe { get; set; } = 1;
@@ -65,17 +65,17 @@ public sealed class LayerConfig
     public IEnumerable<string> Validate()
     {
         if (Protocol == DmxProtocol.Sacn && Universe is < 1 or > 63999)
-            yield return $"{Name}: universe sACN poza zakresem 1–63999";
+            yield return $"{Name}: sACN universe out of range 1–63999";
         if (Protocol == DmxProtocol.ArtNet && Universe > 32767)
-            yield return $"{Name}: universe Art-Net poza zakresem 0–32767";
+            yield return $"{Name}: Art-Net universe out of range 0–32767";
         if (StartAddress < 1 || StartAddress + Footprint - 1 > 512)
-            yield return $"{Name}: adres startowy poza zakresem 1–{512 - Footprint + 1}";
+            yield return $"{Name}: start address out of range 1–{512 - Footprint + 1}";
         if (CasparChannel < 1)
-            yield return $"{Name}: kanał Caspara musi być ≥ 1";
+            yield return $"{Name}: Caspar channel must be ≥ 1";
         if (CasparLayer < 0)
-            yield return $"{Name}: warstwa Caspara musi być ≥ 0";
+            yield return $"{Name}: Caspar layer must be ≥ 0";
         if (DebounceMs < 0)
-            yield return $"{Name}: debounce nie może być ujemny";
+            yield return $"{Name}: debounce must not be negative";
     }
 }
 
@@ -110,7 +110,7 @@ public sealed class BridgeConfig
             return config;
         }
         return JsonSerializer.Deserialize<BridgeConfig>(File.ReadAllText(path), JsonOptions)
-               ?? throw new InvalidDataException($"Pusty plik konfiguracji: {path}");
+               ?? throw new InvalidDataException($"Empty config file: {path}");
     }
 
     public void Save(string path)

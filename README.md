@@ -187,6 +187,7 @@ Later:
 - [x] Live test (step 3): `ANCHOR`/`FILL`/`ROTATION`/`OPACITY`/`VOLUME` from 16-bit and 8-bit channels, `PLAY … MIX n`, `CALL … LOOP 0|1` on a playing clip, `PAUSE`/`RESUME`, Art-Net input on a second layer.
 - [x] `LOADBG <ch-l> EMPTY MIX <n> AUTO` starts the fade-out on its own before the end of the clip; the layer ends with a transparent `color` producer.
 - [x] `INFO <channel>-<layer>` returns `201 INFO OK` followed by multi-line XML of the whole channel.
+- [x] A channel whose only consumers are `screen` (default `vsync false`) and `system-audio` has no clock and plays clips several times too fast (measured about 6×). With `<screen><vsync>true</vsync></screen>` playback runs in real time. A DeckLink consumer clocks the channel on its own.
 
 ## Open questions
 
