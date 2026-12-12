@@ -1,158 +1,195 @@
 # CasparCG DMX Bridge
 
-Aplikacja Windows, która steruje CasparCG przez sACN (E1.31) i Art-Net. Adresowanie mediów wzorowane na Disguise d3: banki (foldery) i sloty (pliki) numerowane 001–254.
+A Windows application that controls CasparCG from a lighting desk over sACN (E1.31) and Art-Net. Media addressing follows the Disguise d3 model: banks (folders) and slots (files), numbered 001–254.
 
-## Cel
+## Goals
 
-- Sterowanie odtwarzaniem w CasparCG z pulpitu oświetleniowego (DMX over sACN / Art-Net).
-- Bank = folder, Slot = plik. Numer pochodzi z prefiksu nazwy.
-- Bridge działa jako klient AMCP, więc może być na innej maszynie niż Caspar.
+- Control CasparCG playback from a lighting desk (DMX over sACN / Art-Net).
+- Bank = folder, slot = file. The number comes from the name prefix.
+- The bridge is an AMCP client, so it can run on a different machine than Caspar.
 
-## Konwencja nazw mediów
-
-```
-001_jakis_folder/
-    001_plik.mp4
-    002_plik2.mp4
-002_inny_folder/
-    001_kolejny_plik.mp4
-    002_i_jeszcze_jeden.mp4
-```
-
-- Regex numeru: `^(\d{1,3})_` (folder i plik).
-- Zakres 1–254. 0 = brak / bez zmiany. 255 zarezerwowane.
-- Pliki i foldery bez prefiksu są ignorowane i oznaczone w UI.
-- Zduplikowane numery to konflikt, widoczny w UI. Wygrywa pierwszy w kolejności alfabetycznej.
-
-## Architektura
+## Media naming
 
 ```
-Pulpit (sACN / Art-Net)
+001_some_folder/
+    001_file.mp4
+    002_file2.mp4
+002_another_folder/
+    001_next_file.mp4
+    002_and_one_more.mp4
+```
+
+- Number regex: `^(\d{1,3})_` (folders and files).
+- Range 1–254. 0 = none / no change. 255 is reserved.
+- Files and folders without a prefix are ignored and reported.
+- Only `<bank folder>/<clip>` counts: files in the media root or in sub-folders of a bank are ignored and reported.
+- Duplicate numbers are a conflict and are reported. The first one in alphabetical order wins.
+- Caspar strips extensions in `CLS`, so `001_clip.mp4` and `001_clip.mov` in one folder are the same clip to Caspar. This is reported as a slot conflict.
+
+## Architecture
+
+```
+Desk (sACN / Art-Net)
         │ UDP
         ▼
 ┌───────────────────────────┐
-│ DMX Input                 │  sACN: priorytety, multi-source
-│  - sACN receiver          │  Art-Net: net/subnet/universe
-│  - Art-Net receiver       │
+│ DMX input                 │  sACN: priorities, multi-source
+│  - sACN receiver          │  Art-Net: 15-bit port-address
+│  - Art-Net receiver       │  shared merger (priority, HTP, timeouts)
 └─────────────┬─────────────┘
               ▼
 ┌───────────────────────────┐
-│ Layer Mapper              │  universe + adres startowy → warstwa Caspara
-│  - detekcja zmian         │  debounce, wyzwalanie zboczem
+│ Layer controller          │  one fixture → one Caspar layer
+│  - change detection       │  debounce, edge triggering
 └─────────────┬─────────────┘
               ▼
 ┌───────────────────────────┐        ┌──────────────────────┐
-│ Media Index               │◄───────│ CLS (polling)        │
-│  bank/slot → ścieżka      │        │ FileSystemWatcher    │
+│ Media index               │◄───────│ CLS                  │
+│  bank/slot → clip         │        │ (polling: planned)   │
 └─────────────┬─────────────┘        └──────────────────────┘
               ▼
 ┌───────────────────────────┐
-│ AMCP Client (TCP 5250)    │  PLAY / PAUSE / STOP / CLEAR / MIXER
+│ AMCP client (TCP 5250)    │  PLAY / LOAD / LOADBG / PAUSE / RESUME / STOP / CLEAR / CALL / MIXER
 └─────────────┬─────────────┘
               ▼
           CasparCG
 ```
 
-## Mapa kanałów v1 (na warstwę)
+## Channel map (per layer, 25 channels)
 
-| Ch | Funkcja | Uwagi |
-|----|---------|-------|
-| 1 | Bank | 0 = bez zmiany, 1–254 |
-| 2 | Slot | 0 = bez zmiany, 1–254 |
-| 3 | Transport | 0–9 bez zmiany · 10–49 play · 50–89 pause · 90–129 stop · 130–169 clear · 170–255 zarezerwowane (bez zmiany) |
-| 4 | Opacity | 0–255 → 0.0–1.0 |
-| 5 | Volume | |
-| 6 | Loop | on/off |
-| 7 | Fade time | |
-| 8 | Pos X | |
-| 9 | Pos Y | |
-| 10 | Scale | |
-| 11 | Rotation | |
+| Ch | Function | Values |
+|----|----------|--------|
+| 1 | Bank | 0 = no change, 1–254 |
+| 2 | Slot | 0 = no change, 1–254 |
+| 3 | Transport | 0–9 no change · 10–49 play · 50–89 pause · 90–129 stop · 130–169 clear · 170–255 reserved (no change) |
+| 4 | Opacity | 0–255 → 0–1 |
+| 5 | Volume | 0–255 → 0–1 |
+| 6 | Loop | 0–127 off · 128–255 on |
+| 7 | Fade time | × 0.1 s (0 = cut, 255 = 25.5 s) |
+| 8–9 | Pos X (16 bit) | 32768 = centre, ±1 screen width, higher = right |
+| 10–11 | Pos Y (16 bit) | 32768 = centre, ±1 screen height, higher = up |
+| 12–13 | Scale (16 bit) | 0–400 %, 16384 = 100 % |
+| 14–15 | Rotation (16 bit) | ±180°, 32768 = 0° |
+| 16 | Saturation | reserved |
+| 17 | Blend mode | reserved |
+| 18–19 | Crop left (16 bit) | reserved |
+| 20–21 | Crop top (16 bit) | reserved |
+| 22–23 | Crop right (16 bit) | reserved |
+| 24–25 | Crop bottom (16 bit) | reserved |
 
-Jeden fixture = jedna warstwa (kanał Caspara + numer warstwy). Liczba fixture'ów konfigurowalna, każdy ma własny universe i adres startowy.
+16-bit channels are coarse, fine. Reserved channels are part of the footprint already, so desk patches stay valid when the features arrive.
 
-## Zachowanie
+**Recommended desk defaults:** Opacity 255, Volume 255, Pos X/Y 32768, Scale 16384, Rotation 32768. With everything at 0 the layer is transparent, scaled to 0 and moved off screen. A layer can opt out of MIXER control with `controlMixer: false`.
 
-- **Debounce:** bank, slot i strefa transportu muszą być razem stabilne przez N ms (`debounceMs`, domyślnie 100), żeby wartości pośrednie nie odpaliły złego pliku.
-- **Wyzwalanie zboczem:** akcja tylko przy zmianie; bank/slot 0 i transport „bez zmiany” zachowują poprzednią wartość.
-- **Nowy klip (zmiana banku/slotu):**
-  - transport = play → `PLAY k-w "klip"` (cięcie),
-  - transport = pause → `LOAD k-w "klip"` (zamrożona pierwsza klatka),
-  - stop / clear / jeszcze nieustawiony → `LOADBG k-w "klip"` (gotowy w tle, niewidoczny).
+One fixture = one layer (Caspar channel + layer number). The number of fixtures is configurable; each has its own protocol, universe and start address.
+
+## Behaviour
+
+- **Debounce:** bank, slot and transport zone must be stable together for N ms (`debounceMs`, default 100), so intermediate values do not fire the wrong clip.
+- **Edge triggering:** actions happen only on change. Bank/slot 0 and transport "no change" keep the previous value.
+- **New clip (bank/slot change):**
+  - transport = play → `PLAY ch-l "clip" [LOOP] [MIX n]`,
+  - transport = pause → `LOAD ch-l "clip" [LOOP]` (frozen first frame),
+  - stop / clear / not set yet → `LOADBG ch-l "clip" [LOOP] [MIX n]` (ready, invisible).
 - **Transport:**
-  - → play: `RESUME`, gdy ten klip jest zapauzowany; `PLAY k-w` (tło → przód), gdy czeka w tle; inaczej `PLAY k-w "klip"`,
-  - → pause: `PAUSE` (tylko gdy gra),
+  - → play: `RESUME` when this clip is paused; `PLAY ch-l` (background → foreground) when it is waiting in the background with the current loop/fade settings; otherwise `PLAY ch-l "clip"`,
+  - → pause: `PAUSE` (only while playing),
   - → stop: `STOP`,
   - → clear: `CLEAR`.
-- Bridge śledzi stan warstwy, który sam ustawił. Nie odczytuje go z Caspara, więc ręczne zmiany na tej warstwie mogą go rozsynchronizować.
-- Komendy wygenerowane bez połączenia z Casparem są odrzucane (nie kolejkowane), połączenie jest ponawiane co 2 s.
-- **Parametry:** `MIXER` wysyłany tylko przy zmianie wartości.
-- **sACN:** multicast i unicast. Wygrywa źródło o najwyższym priorytecie; kilka źródeł o tym samym priorytecie łączone HTP. Pakiety preview, spoza kolejności i ze start code ≠ 0 są pomijane. Timeout źródła konfigurowalny (domyślnie 2,5 s), „stream terminated” usuwa źródło od razu.
-- **Brak sygnału DMX:** per warstwa `onSignalLoss`: `Hold` (trzymaj stan) albo `Clear` (`CLEAR` warstwy).
+- **Loop:** applied when a clip is loaded; changing it on a loaded clip sends `CALL ch-l LOOP 0|1`.
+- **Fade time:** used as a `MIX` transition when a clip is played. Converted to frames using the channel's frame rate, read with `INFO` on connect (`fallbackFps` if unknown).
+- **MIXER:** opacity, volume, position + scale (`FILL`, around anchor 0.5 0.5) and rotation are sent only when they change. While a MIXER update waits in the queue, newer DMX values replace it (latest wins). After every (re)connect the full MIXER state is sent again.
+- **sACN:** multicast and unicast. The highest-priority source wins; several sources with the same priority are merged HTP. Preview packets, out-of-order packets and start codes other than 0 are ignored. Source timeout is configurable (default 2.5 s); "stream terminated" removes a source at once.
+- **Art-Net:** ArtDmx, broadcast and unicast, port 6454. Universe = 15-bit port-address (Net·256 + Sub-Net·16 + Universe). Sources (by IP) are merged HTP. Source timeout default 10 s, because Art-Net repeats unchanged data only every ~4 s.
+- **DMX signal loss:** per layer `onSignalLoss`: `Hold` (keep the state) or `Clear` (`CLEAR` the layer).
+- The bridge tracks the layer state it set itself and does not read it back from Caspar, so manual changes on the same layer can put it out of sync.
+- Commands produced while Caspar is disconnected are dropped (not queued). The connection is retried every 2 s.
 
-## Indeks mediów (bez ręcznego rescanu)
+## Media index
 
-- Polling `CLS` co 3–5 s, diff z obecnym indeksem, atomowa podmiana.
-- `FileSystemWatcher`, gdy folder mediów jest dostępny lokalnie lub przez SMB.
-- Trigger na nieistniejący bank/slot → jednorazowy `CLS` i ponowna próba.
-- Zmiana indeksu nie rusza aktualnie grających klipów.
-- Przycisk "Rescan" w UI jako opcja awaryjna.
+- Loaded with `CLS` on connect.
+- A trigger for a missing bank/slot → one `CLS` and a retry.
+- Planned (step 5): `CLS` polling every 3–5 s, `FileSystemWatcher` when the media folder is reachable, a "Rescan" button. Index changes do not affect clips that are already playing.
 
-## Uruchomienie (wersja deweloperska, bez UI)
+## Running (development build, no UI yet)
 
 ```
-dotnet run --project src/CasparBridge.Cli                     # most; config: %AppData%\CasparBridge\config.json (tworzony przy pierwszym starcie)
-dotnet run --project src/CasparBridge.Cli -- run --config moj.json
-dotnet run --project src/CasparBridge.Cli -- send --universe 1 --values 1,2,20    # testowy nadajnik sACN: bank 1, slot 2, play
+dotnet run --project src/CasparBridge.Cli                     # bridge; config: %AppData%\CasparBridge\config.json (created on first start)
+dotnet run --project src/CasparBridge.Cli -- run --config my.json [--verbose]
+dotnet run --project src/CasparBridge.Cli -- send --universe 1 --values 1,2,20                   # test sender: bank 1, slot 2, play
+dotnet run --project src/CasparBridge.Cli -- send --protocol artnet --universe 0 --values 1,1,20,255,255,0,10,w32768,w32768,w16384,w32768
 ```
 
-Logi: konsola + `%AppData%\CasparBridge\logs\`.
+In `--values`, plain numbers are bytes and `wN` is a 16-bit value (two channels). Logs go to the console and `%AppData%\CasparBridge\logs\`; `--verbose` also shows MIXER commands.
+
+Example `config.json`:
+
+```json
+{
+  "caspar": { "host": "127.0.0.1", "port": 5250, "fallbackFps": 25 },
+  "sacn": { "interfaceAddress": null, "port": 5568, "sourceTimeoutMs": 2500 },
+  "artNet": { "port": 6454, "sourceTimeoutMs": 10000 },
+  "layers": [
+    { "name": "Layer 1", "protocol": "Sacn", "universe": 1, "startAddress": 1,
+      "casparChannel": 1, "casparLayer": 10, "debounceMs": 100, "onSignalLoss": "Hold", "controlMixer": true }
+  ]
+}
+```
 
 ## Stack
 
-- C# / .NET 8, WPF.
-- sACN: własna implementacja E1.31 (parser, merger priorytetów, odbiornik UDP).
-- Art-Net: biblioteka .NET (np. Haukcode.ArtNet) albo własny parser (protokół prosty).
-- AMCP: własny klient TCP (protokół tekstowy).
-- Konfiguracja: JSON w `%AppData%`.
-- Logi: Serilog, plik + podgląd na żywo w UI.
+- C# / .NET 8. WPF for the UI (planned).
+- sACN and Art-Net: own implementation (parsers, shared priority/HTP merger, UDP receivers).
+- AMCP: own TCP client (text protocol).
+- Configuration: JSON in `%AppData%`.
+- Logging: Serilog, console + file (live view in the UI planned).
 
-## Struktura repo (propozycja)
+## Repository layout
 
 ```
-casparcg-dmx-bridge/
-├── README.md
-├── LICENSE
-├── .gitignore
-├── docs/
-│   ├── channel-map.md
-│   └── media-naming.md
 ├── src/
-│   ├── CasparBridge.Core/        # mapper, indeks, logika triggerów
-│   ├── CasparBridge.Dmx/         # sACN + Art-Net
-│   ├── CasparBridge.Amcp/        # klient AMCP
-│   └── CasparBridge.App/         # WPF UI
-├── tests/
-│   └── CasparBridge.Tests/
-└── fixtures/
-    └── (profil GDTF, jeśli będzie potrzebny)
+│   ├── CasparBridge.Amcp/        # AMCP client, CLS parser
+│   ├── CasparBridge.Dmx/         # sACN + Art-Net receivers, DMX merger
+│   ├── CasparBridge.Core/        # media index, layer controller, MIXER mapping, engine, config
+│   └── CasparBridge.Cli/         # headless runner + test sender (until the WPF app exists)
+└── tests/
+    └── CasparBridge.Tests/
 ```
 
-## Roadmapa
+## Roadmap
 
-1. Klient AMCP + parser `CLS` + indeks bank/slot (z testami na przykładowych odpowiedziach).
-2. Odbiór sACN, jedna warstwa, Bank + Slot + Transport.
-3. Pozostałe parametry (`MIXER`), Art-Net.
-4. Wiele warstw / kanałów Caspara, konfiguracja w UI.
-5. Auto-refresh indeksu (polling + watcher).
-6. Eksport profilu GDTF (grandMA3), jeśli potrzebny.
-7. Instalator / publikacja single-file.
+1. ✅ AMCP client + `CLS` parser + bank/slot index (tested against sample responses).
+2. ✅ sACN input, one layer, bank + slot + transport.
+3. ✅ MIXER parameters (opacity, volume, position, scale, rotation; 16-bit), loop, fade time, Art-Net.
+4. Several layers / Caspar channels, configuration in the UI (WPF).
+5. Automatic index refresh (polling + watcher).
+6. GDTF profile export (grandMA3), if needed.
+7. Installer / single-file publish.
 
-## Do zweryfikowania na starcie
+Later:
 
-- [x] Format odpowiedzi `CLS` dla podfolderów: separator `/`, bez rozszerzeń, WIELKIE litery, pola rozdzielone spacjami (`"001_TEST/001_CLIP"  MOVIE  <rozmiar> <yyyyMMddHHmmss> <klatki> 1/30`). Ten sam plik w kilku formatach (`.mp4` + `.mov`) daje identyczną nazwę → konflikt slotu.
-- [ ] Zachowanie `PLAY` na zajętej warstwie przy zmianie slotu (cięcie vs fade).
-- [x] Wersja CasparCG: 2.5.1 (`ec38d94 Stable`). Odpowiedzi: `200` = linie danych + pusta linia, `201` = jedna linia, `202` = brak danych, `400 ERROR` + linia z echem komendy.
-- [ ] Liczba kanałów i warstw do sterowania.
-- [ ] Docelowy pulpit (grandMA3?) i potrzeba profilu GDTF.
-- [x] Zakresy wartości kanału Transport (patrz mapa kanałów).
+- Saturation (`MIXER SATURATION`), channel 16.
+- Blend mode (`MIXER BLEND`), channel 17.
+- Crop (`MIXER CROP`), channels 18–25.
+- Play mode "play once with fade-out": fade in, play to the last frame, fade out so that it ends on the last frame (e.g. for key & fill output on a DeckLink card). Planned as `PLAY … MIX n` followed by `LOADBG … EMPTY MIX n AUTO` (verified on 2.5.1, see below).
+- AMCP client: frame multi-line `201` responses (`INFO <channel>-<layer>` returns XML), currently not used by the bridge.
+- Art-Net discovery (ArtPollReply), for desks that send only to discovered nodes.
+- sACN per-address priority (start code 0xDD).
+- Re-sync layer state after a Caspar restart.
+
+## Verified
+
+- [x] `CLS` format for sub-folders: `/` separator, no extensions, upper case, space-separated fields (`"001_TEST/001_CLIP"  MOVIE  <size> <yyyyMMddHHmmss> <frames> 1/30`).
+- [x] CasparCG version: 2.5.1 (`ec38d94 Stable`). Responses: `200` = data lines + empty line, `201` = one line, `202` = no data, `400 ERROR` + a line echoing the command.
+- [x] `INFO` returns one line per channel: `1 720p5000 PLAYING`.
+- [x] Transport channel ranges (see the channel map).
+- [x] MIXER defaults on 2.5.1: `FILL 0 0 1 1`, `ANCHOR 0 0`, `ROTATION 0`, `OPACITY 1`, `VOLUME 1`, `CROP 0 0 1 1` (edge coordinates).
+- [x] Live test (step 3): `ANCHOR`/`FILL`/`ROTATION`/`OPACITY`/`VOLUME` from 16-bit and 8-bit channels, `PLAY … MIX n`, `CALL … LOOP 0|1` on a playing clip, `PAUSE`/`RESUME`, Art-Net input on a second layer.
+- [x] `LOADBG <ch-l> EMPTY MIX <n> AUTO` starts the fade-out on its own before the end of the clip; the layer ends with a transparent `color` producer.
+- [x] `INFO <channel>-<layer>` returns `201 INFO OK` followed by multi-line XML of the whole channel.
+
+## Open questions
+
+- [ ] `PLAY` on a busy layer when the slot changes: cut vs fade (now: fade time channel, 0 = cut).
+- [ ] Number of channels and layers to control.
+- [ ] Target desk (grandMA3?) and whether a GDTF profile is needed.

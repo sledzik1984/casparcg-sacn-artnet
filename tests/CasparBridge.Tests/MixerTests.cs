@@ -1,0 +1,82 @@
+using CasparBridge.Core;
+using CasparBridge.Core.Layers;
+
+namespace CasparBridge.Tests;
+
+public class MixerCommandsTests
+{
+    [Fact]
+    public void Unknown_state_sends_everything_with_anchor()
+    {
+        var commands = MixerCommands.Diff(null, MixerInputs.Neutral, "1-10").ToList();
+
+        Assert.Equal(
+            [
+                "MIXER 1-10 ANCHOR 0.5 0.5",
+                "MIXER 1-10 OPACITY 1",
+                "MIXER 1-10 VOLUME 1",
+                "MIXER 1-10 FILL 0.5 0.5 1 1",
+                "MIXER 1-10 ROTATION 0",
+            ],
+            commands);
+    }
+
+    [Fact]
+    public void Only_changed_values_are_sent()
+    {
+        var a = MixerInputs.Neutral;
+        Assert.Empty(MixerCommands.Diff(a, a, "1-10"));
+
+        var b = a with { Opacity = 0 };
+        Assert.Equal(["MIXER 1-10 OPACITY 0"], MixerCommands.Diff(a, b, "1-10"));
+
+        var c = a with { Scale = 32768 };
+        Assert.Equal(["MIXER 1-10 FILL 0.5 0.5 2 2"], MixerCommands.Diff(a, c, "1-10"));
+    }
+
+    [Fact]
+    public void Position_up_moves_fill_y_up()
+    {
+        var up = MixerInputs.Neutral with { PosY = 65535 };
+        Assert.Equal(-0.5, up.FillY, 6);
+        var left = MixerInputs.Neutral with { PosX = 0 };
+        Assert.Equal(-0.5, left.FillX, 6);
+    }
+
+    [Fact]
+    public void Numbers_use_invariant_culture()
+    {
+        var prev = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("pl-PL");
+            var cmd = MixerCommands.Diff(MixerInputs.Neutral, MixerInputs.Neutral with { Volume = 51 }, "1-10").Single();
+            Assert.Equal("MIXER 1-10 VOLUME 0.2", cmd);
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = prev;
+        }
+    }
+}
+
+public class ChannelFormatsTests
+{
+    [Theory]
+    [InlineData("720p5000", 50.0)]
+    [InlineData("1080p2500", 25.0)]
+    [InlineData("1080i5000", 25.0)]
+    [InlineData("1080p5994", 59.94)]
+    [InlineData("1080i5994", 29.97)]
+    [InlineData("2160p6000", 60.0)]
+    [InlineData("PAL", 25.0)]
+    public void Fps(string mode, double fps) => Assert.Equal(fps, ChannelFormats.FpsOf(mode)!.Value, 3);
+
+    [Fact]
+    public void Unknown_mode_is_null() => Assert.Null(ChannelFormats.FpsOf("invalid"));
+
+    [Fact]
+    public void Parses_real_251_info() =>
+        Assert.Equal(new Dictionary<int, double> { [1] = 50, [2] = 25 },
+            ChannelFormats.ParseInfo(["1 720p5000 PLAYING", "2 1080i5000 PLAYING"]));
+}

@@ -26,6 +26,7 @@ public class TransportChannelTests
 public class LayerControllerTests
 {
     private const byte Play = 20, Pause = 60, Stop = 100, Clear = 140, NoChange = 0;
+    private static readonly AmcpTarget Target = new("1-10", 50);
 
     private MediaIndex _index = Index("001_A/001_ONE", "001_A/002_TWO", "002_B/001_THREE");
     private readonly LayerController _c;
@@ -40,12 +41,14 @@ public class LayerControllerTests
         MediaIndex.Build(names.Select(n => new MediaFile(n, "MOVIE", 1, null, 1, "1/25")));
 
     /// <summary>Sets the fixture's channels and lets the debounce time pass. Returns AMCP commands.</summary>
-    private List<string> Set(byte bank, byte slot, byte transport)
+    private List<string> Set(byte bank, byte slot, byte transport, byte loop = 0, byte fade = 0)
     {
         var dmx = new byte[512];
         dmx[9] = bank;
         dmx[10] = slot;
         dmx[11] = transport;
+        dmx[9 + ChannelMap.Loop] = loop;
+        dmx[9 + ChannelMap.FadeTime] = fade;
         var actions = _c.OnDmx(dmx, _now).ToList();
         _now += 100;
         actions.AddRange(_c.Tick(_now));
@@ -54,7 +57,7 @@ public class LayerControllerTests
     }
 
     private List<string> Render(IEnumerable<LayerAction> actions) =>
-        actions.Select(a => a.ToAmcp(_c.Config.Target) ?? a.ToString()).ToList();
+        actions.Select(a => a.ToAmcp(Target) ?? a.ToString()).ToList();
 
     [Fact]
     public void Debounce_ignores_intermediate_values()
@@ -207,8 +210,88 @@ public class LayerControllerTests
         dmx[0] = 1; dmx[1] = 1; dmx[2] = Play;
         Assert.Single(c.OnDmx(dmx, 0));
 
-        Assert.Equal(["CLEAR 1-10"], c.OnSignalLost().Select(a => a.ToAmcp("1-10")).ToList());
-        Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\""], c.OnDmx(dmx, 10).Select(a => a.ToAmcp("1-10")).ToList());
+        Assert.Equal(["CLEAR 1-10"], c.OnSignalLost().Select(a => a.ToAmcp(Target)).ToList());
+        Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\""], c.OnDmx(dmx, 10).Select(a => a.ToAmcp(Target)).ToList());
+    }
+
+    [Fact]
+    public void Loop_and_fade_go_into_play()
+    {
+        // fade 10 × 0.1 s = 1 s = 50 frames at 50 fps
+        Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\" LOOP MIX 50"], Set(1, 1, Play, loop: 200, fade: 10));
+    }
+
+    [Fact]
+    public void Loop_and_fade_go_into_loadbg_and_play_takes_background()
+    {
+        Assert.Equal(["STOP 1-10", "LOADBG 1-10 \"001_A/001_ONE\" LOOP MIX 25"], Set(1, 1, Stop, loop: 128, fade: 5));
+        Assert.Equal(["PLAY 1-10"], Set(1, 1, Play, loop: 128, fade: 5));
+    }
+
+    [Fact]
+    public void Background_prepared_with_other_fade_is_replayed_explicitly()
+    {
+        Set(1, 1, Stop, fade: 5);
+        Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\" MIX 100"], Set(1, 1, Play, fade: 20));
+    }
+
+    [Fact]
+    public void Load_has_no_transition()
+    {
+        Set(1, 1, Play);
+        Set(1, 1, Pause);
+        // The loop change reaches the paused clip first (not debounced), then the new clip loads.
+        Assert.Equal(["CALL 1-10 LOOP 1", "LOAD 1-10 \"001_A/002_TWO\" LOOP"], Set(1, 2, Pause, loop: 255, fade: 50));
+    }
+
+    [Fact]
+    public void Loop_change_on_loaded_clip_sends_call_loop_immediately()
+    {
+        Set(1, 1, Play);
+        var dmx = new byte[512];
+        dmx[9] = 1; dmx[10] = 1; dmx[11] = Play;
+        dmx[9 + ChannelMap.Loop] = 255;
+        Assert.Equal(["CALL 1-10 LOOP 1"], Render(_c.OnDmx(dmx, _now))); // no debounce
+        dmx[9 + ChannelMap.Loop] = 0;
+        Assert.Equal(["CALL 1-10 LOOP 0"], Render(_c.OnDmx(dmx, _now)));
+    }
+
+    [Fact]
+    public void Loop_change_on_empty_layer_sends_nothing()
+    {
+        Assert.Empty(Set(0, 0, NoChange, loop: 255));
+    }
+
+    [Fact]
+    public void Mixer_inputs_are_read_as_16_bit()
+    {
+        var dmx = new byte[512];
+        var o = 9; // start address 10
+        dmx[o + ChannelMap.Opacity] = 255;
+        dmx[o + ChannelMap.Volume] = 51;
+        dmx[o + ChannelMap.PosX] = 0xC0; dmx[o + ChannelMap.PosX + 1] = 0x00;          // 49152
+        dmx[o + ChannelMap.PosY] = 0x80; dmx[o + ChannelMap.PosY + 1] = 0x00;          // 32768
+        dmx[o + ChannelMap.Scale] = 0x40; dmx[o + ChannelMap.Scale + 1] = 0x00;        // 16384
+        dmx[o + ChannelMap.Rotation] = 0xFF; dmx[o + ChannelMap.Rotation + 1] = 0xFF;  // 65535
+        _c.OnDmx(dmx, 0);
+
+        var m = _c.Mixer!.Value;
+        Assert.Equal(new MixerInputs(255, 51, 49152, 32768, 16384, 65535), m);
+        Assert.Equal(0.2, m.VolumeValue, 6);
+        Assert.Equal(0.5, m.OffsetX, 3);
+        Assert.Equal(1.0, m.FillX, 3);
+        Assert.Equal(0.5, m.FillY, 6);
+        Assert.Equal(1.0, m.ScaleValue, 6);
+        Assert.Equal(180.0, m.RotationDegrees, 6);
+    }
+
+    [Fact]
+    public void Fixture_at_end_of_universe_reads_missing_slots_as_zero()
+    {
+        var c = new LayerController(new LayerConfig { StartAddress = 500, DebounceMs = 0 }, () => _index);
+        var dmx = new byte[512];
+        dmx[499] = 1; dmx[500] = 1; dmx[501] = Play;
+        Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\""], c.OnDmx(dmx, 0).Select(a => a.ToAmcp(Target)).ToList());
     }
 
     [Fact]

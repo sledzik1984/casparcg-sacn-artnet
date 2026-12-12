@@ -15,6 +15,9 @@ namespace CasparBridge.Core.Layers;
 /// otherwise → LOADBG (ready, invisible).</item>
 /// <item>Transport → play: RESUME if the clip is paused on the layer, PLAY (bg→fg) if it is in the background,
 /// otherwise PLAY "clip". Pause → PAUSE (only while playing). Stop → STOP. Clear → CLEAR.</item>
+/// <item>Loop and fade time are read when a clip is loaded; a loop change on a loaded clip sends CALL LOOP.
+/// They are not debounced.</item>
+/// <item>MIXER values are exposed as <see cref="Mixer"/>; the engine sends changes (latest value wins).</item>
 /// </list>
 /// The controller tracks the layer state it believes Caspar has; it does not read it back.
 /// Not thread-safe: the caller serializes calls. Time is passed in (milliseconds, monotonic).
@@ -24,6 +27,8 @@ public sealed class LayerController
     private readonly record struct Inputs(byte Bank, byte Slot, Transport Transport);
 
     private enum Foreground { Empty, Playing, Paused }
+
+    private sealed record Loaded(string Name, bool Loop, TimeSpan Fade);
 
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
@@ -36,10 +41,12 @@ public sealed class LayerController
     private int? _bank;
     private int? _slot;
     private Transport _transport = Transport.NoChange;
+    private bool _loop;
+    private TimeSpan _fade;
 
     private string? _fgClip;
     private Foreground _fg = Foreground.Empty;
-    private string? _bgClip;
+    private Loaded? _bg;
 
     public LayerController(LayerConfig config, Func<MediaIndex> index)
     {
@@ -52,20 +59,58 @@ public sealed class LayerController
     /// <summary>Selection that was not found in the index, waiting for <see cref="Retry"/>.</summary>
     public (int Bank, int Slot)? Unresolved { get; private set; }
 
+    /// <summary>Latest MIXER channel values, or null before the first DMX frame.</summary>
+    public MixerInputs? Mixer { get; private set; }
+
     /// <param name="universe">Merged universe data, slot 1 at index 0.</param>
     public IReadOnlyList<LayerAction> OnDmx(ReadOnlySpan<byte> universe, long nowMs)
     {
-        var i = Config.StartAddress - 1;
-        var inputs = new Inputs(At(universe, i), At(universe, i + 1), TransportChannel.FromDmx(At(universe, i + 2)));
+        var fixture = Slice(universe, Config.StartAddress - 1);
+
+        Mixer = new MixerInputs(
+            Opacity: fixture[ChannelMap.Opacity],
+            Volume: fixture[ChannelMap.Volume],
+            PosX: Word(fixture, ChannelMap.PosX),
+            PosY: Word(fixture, ChannelMap.PosY),
+            Scale: Word(fixture, ChannelMap.Scale),
+            Rotation: Word(fixture, ChannelMap.Rotation));
+
+        _fade = TimeSpan.FromSeconds(fixture[ChannelMap.FadeTime] * ChannelMap.FadeSecondsPerStep);
+
+        List<LayerAction>? actions = null;
+        var loop = fixture[ChannelMap.Loop] >= 128;
+        if (loop != _loop)
+        {
+            _loop = loop;
+            if (_fg != Foreground.Empty)
+                (actions ??= []).Add(new SetLoop(loop));
+        }
+
+        var inputs = new Inputs(fixture[ChannelMap.Bank], fixture[ChannelMap.Slot],
+            TransportChannel.FromDmx(fixture[ChannelMap.Transport]));
         if (inputs != _candidate)
         {
             _candidate = inputs;
             _candidateSinceMs = nowMs;
         }
-        return Tick(nowMs);
+
+        var applied = Tick(nowMs);
+        if (actions is null)
+            return applied;
+        actions.AddRange(applied);
+        return actions;
     }
 
-    private static byte At(ReadOnlySpan<byte> data, int index) => index < data.Length ? data[index] : (byte)0;
+    /// <summary>The fixture's channels; slots past the end of the universe read as 0.</summary>
+    private static byte[] Slice(ReadOnlySpan<byte> universe, int start)
+    {
+        var fixture = new byte[ChannelMap.Footprint];
+        if (start < universe.Length)
+            universe[start..Math.Min(universe.Length, start + ChannelMap.Footprint)].CopyTo(fixture);
+        return fixture;
+    }
+
+    private static ushort Word(byte[] fixture, int offset) => (ushort)((fixture[offset] << 8) | fixture[offset + 1]);
 
     /// <summary>Call periodically: applies a candidate once it has been stable long enough.</summary>
     public IReadOnlyList<LayerAction> Tick(long nowMs)
@@ -84,8 +129,9 @@ public sealed class LayerController
         _candidate = _applied = default;
         _bank = _slot = null;
         _transport = Transport.NoChange;
-        _fgClip = _bgClip = null;
+        _fgClip = null;
         _fg = Foreground.Empty;
+        _bg = null;
         Unresolved = null;
         return [new Clear()];
     }
@@ -126,7 +172,7 @@ public sealed class LayerController
                 case Transport.Clear:
                     actions.Add(new Clear());
                     SetForeground(null, Foreground.Empty);
-                    _bgClip = null;
+                    _bg = null;
                     break;
                 case Transport.Pause when _fg == Foreground.Playing:
                     actions.Add(new Pause());
@@ -153,18 +199,18 @@ public sealed class LayerController
         switch (_transport)
         {
             case Transport.Play:
-                actions.Add(new PlayClip(clip));
+                actions.Add(new PlayClip(clip, _loop, _fade));
                 SetForeground(clip.Name, Foreground.Playing);
-                _bgClip = null;
+                _bg = null;
                 return true;
             case Transport.Pause:
-                actions.Add(new LoadClip(clip));
+                actions.Add(new LoadClip(clip, _loop));
                 SetForeground(clip.Name, Foreground.Paused);
-                _bgClip = null;
+                _bg = null;
                 return false;
             default:
-                actions.Add(new LoadBackground(clip));
-                _bgClip = clip.Name;
+                actions.Add(new LoadBackground(clip, _loop, _fade));
+                _bg = new Loaded(clip.Name, _loop, _fade);
                 return false;
         }
     }
@@ -184,13 +230,14 @@ public sealed class LayerController
                 return;
         }
 
-        if (Names.Equals(_bgClip, clip.Name))
+        // The background clip can be used only if it was prepared with the current loop and fade settings.
+        if (_bg is { } bg && Names.Equals(bg.Name, clip.Name) && bg.Loop == _loop && bg.Fade == _fade)
             actions.Add(new PlayBackground(clip));
         else
-            actions.Add(new PlayClip(clip));
+            actions.Add(new PlayClip(clip, _loop, _fade));
 
         SetForeground(clip.Name, Foreground.Playing);
-        _bgClip = null;
+        _bg = null;
     }
 
     /// <summary>Resolves bank/slot; adds <see cref="ClipNotFound"/> (once per selection) when missing.</summary>

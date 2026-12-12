@@ -91,33 +91,37 @@ public class SacnPacketTests
 
 public class SacnMergerTests
 {
-    private readonly SacnMerger _merger = new() { SourceTimeoutMs = 2500 };
+    private readonly DmxMerger _merger = new() { SourceTimeoutMs = 2500 };
     private readonly Guid _a = Guid.NewGuid();
     private readonly Guid _b = Guid.NewGuid();
 
     private byte Slot1 => _merger.GetOutput(1).Span[0];
 
+    /// <summary>Feeds an sACN packet through the same conversion the receiver uses.</summary>
+    private bool Process(SacnDataPacket p, long nowMs) =>
+        SacnReceiver.ToDmxPacket(p) is { } packet && _merger.Process(packet, nowMs);
+
     [Fact]
     public void Single_source_and_change_detection()
     {
-        Assert.True(_merger.Process(Sacn.Packet(_a, 0, Sacn.Dmx(10)), 0));
+        Assert.True(Process(Sacn.Packet(_a, 0, Sacn.Dmx(10)), 0));
         Assert.Equal(10, Slot1);
         Assert.True(_merger.HasSignal(1));
 
-        Assert.False(_merger.Process(Sacn.Packet(_a, 1, Sacn.Dmx(10)), 25)); // same data
-        Assert.True(_merger.Process(Sacn.Packet(_a, 2, Sacn.Dmx(11)), 50));
+        Assert.False(Process(Sacn.Packet(_a, 1, Sacn.Dmx(10)), 25)); // same data
+        Assert.True(Process(Sacn.Packet(_a, 2, Sacn.Dmx(11)), 50));
         Assert.Equal(11, Slot1);
     }
 
     [Fact]
     public void Highest_priority_wins_and_lower_takes_over_after_timeout()
     {
-        _merger.Process(Sacn.Packet(_a, 0, Sacn.Dmx(10), priority: 100), 0);
-        _merger.Process(Sacn.Packet(_b, 0, Sacn.Dmx(200), priority: 150), 0);
+        Process(Sacn.Packet(_a, 0, Sacn.Dmx(10), priority: 100), 0);
+        Process(Sacn.Packet(_b, 0, Sacn.Dmx(200), priority: 150), 0);
         Assert.Equal(200, Slot1);
 
         // Low-priority source keeps sending; high-priority goes silent.
-        _merger.Process(Sacn.Packet(_a, 1, Sacn.Dmx(10), priority: 100), 2000);
+        Process(Sacn.Packet(_a, 1, Sacn.Dmx(10), priority: 100), 2000);
         Assert.Empty(_merger.Expire(2400));
         Assert.Equal([1], _merger.Expire(2600));
         Assert.Equal(10, Slot1);
@@ -127,23 +131,23 @@ public class SacnMergerTests
     [Fact]
     public void Equal_priority_merges_htp()
     {
-        _merger.Process(Sacn.Packet(_a, 0, Sacn.Dmx(10, 50)), 0);
-        _merger.Process(Sacn.Packet(_b, 0, Sacn.Dmx(30, 5)), 0);
+        Process(Sacn.Packet(_a, 0, Sacn.Dmx(10, 50)), 0);
+        Process(Sacn.Packet(_b, 0, Sacn.Dmx(30, 5)), 0);
         Assert.Equal([30, 50], _merger.GetOutput(1).Span[..2].ToArray());
     }
 
     [Fact]
     public void Lower_priority_is_ignored()
     {
-        _merger.Process(Sacn.Packet(_a, 0, Sacn.Dmx(10), priority: 120), 0);
-        Assert.False(_merger.Process(Sacn.Packet(_b, 0, Sacn.Dmx(250), priority: 100), 0));
+        Process(Sacn.Packet(_a, 0, Sacn.Dmx(10), priority: 120), 0);
+        Assert.False(Process(Sacn.Packet(_b, 0, Sacn.Dmx(250), priority: 100), 0));
         Assert.Equal(10, Slot1);
     }
 
     [Fact]
     public void Timeout_of_last_source_loses_signal_but_keeps_values()
     {
-        _merger.Process(Sacn.Packet(_a, 0, Sacn.Dmx(10)), 0);
+        Process(Sacn.Packet(_a, 0, Sacn.Dmx(10)), 0);
         Assert.Equal([1], _merger.Expire(3000));
         Assert.False(_merger.HasSignal(1));
         Assert.Equal(10, Slot1);
@@ -153,31 +157,31 @@ public class SacnMergerTests
     [Fact]
     public void Stream_terminated_removes_source_immediately()
     {
-        _merger.Process(Sacn.Packet(_a, 0, Sacn.Dmx(10)), 0);
-        Assert.True(_merger.Process(Sacn.Packet(_a, 1, Sacn.Dmx(10), options: SacnOptions.StreamTerminated), 10));
+        Process(Sacn.Packet(_a, 0, Sacn.Dmx(10)), 0);
+        Assert.True(Process(Sacn.Packet(_a, 1, Sacn.Dmx(10), options: SacnOptions.StreamTerminated), 10));
         Assert.False(_merger.HasSignal(1));
     }
 
     [Fact]
     public void Out_of_order_and_duplicate_packets_are_dropped()
     {
-        _merger.Process(Sacn.Packet(_a, 10, Sacn.Dmx(10)), 0);
-        Assert.False(_merger.Process(Sacn.Packet(_a, 10, Sacn.Dmx(99)), 1)); // duplicate
-        Assert.False(_merger.Process(Sacn.Packet(_a, 5, Sacn.Dmx(99)), 2));  // late
+        Process(Sacn.Packet(_a, 10, Sacn.Dmx(10)), 0);
+        Assert.False(Process(Sacn.Packet(_a, 10, Sacn.Dmx(99)), 1)); // duplicate
+        Assert.False(Process(Sacn.Packet(_a, 5, Sacn.Dmx(99)), 2));  // late
         Assert.Equal(10, Slot1);
 
         // A jump back of 20 or more is treated as a source restart.
-        Assert.True(_merger.Process(Sacn.Packet(_a, 246, Sacn.Dmx(99)), 3));
+        Assert.True(Process(Sacn.Packet(_a, 246, Sacn.Dmx(99)), 3));
         // Wrap-around 255 → 0 is in order.
-        _merger.Process(Sacn.Packet(_a, 255, Sacn.Dmx(1)), 4);
-        Assert.True(_merger.Process(Sacn.Packet(_a, 0, Sacn.Dmx(2)), 5));
+        Process(Sacn.Packet(_a, 255, Sacn.Dmx(1)), 4);
+        Assert.True(Process(Sacn.Packet(_a, 0, Sacn.Dmx(2)), 5));
     }
 
     [Fact]
     public void Preview_and_non_dmx_start_codes_are_ignored()
     {
-        Assert.False(_merger.Process(Sacn.Packet(_a, 0, Sacn.Dmx(10), options: SacnOptions.PreviewData), 0));
-        Assert.False(_merger.Process(Sacn.Packet(_a, 1, Sacn.Dmx(10), startCode: 0xDD), 0));
+        Assert.False(Process(Sacn.Packet(_a, 0, Sacn.Dmx(10), options: SacnOptions.PreviewData), 0));
+        Assert.False(Process(Sacn.Packet(_a, 1, Sacn.Dmx(10), startCode: 0xDD), 0));
         Assert.False(_merger.HasSignal(1));
     }
 }

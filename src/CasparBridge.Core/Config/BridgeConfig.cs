@@ -11,10 +11,18 @@ public enum SignalLossBehavior
     Clear,
 }
 
+public enum DmxProtocol
+{
+    Sacn,
+    ArtNet,
+}
+
 public sealed class CasparConfig
 {
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 5250;
+    /// <summary>Used for fade times when the channel's video mode cannot be read with INFO.</summary>
+    public double FallbackFps { get; set; } = 25;
 }
 
 public sealed class SacnConfig
@@ -25,13 +33,21 @@ public sealed class SacnConfig
     public int SourceTimeoutMs { get; set; } = 2500;
 }
 
+public sealed class ArtNetConfig
+{
+    public int Port { get; set; } = 6454;
+    /// <summary>Art-Net repeats unchanged data only every ~4 s; keep this well above that.</summary>
+    public int SourceTimeoutMs { get; set; } = 10000;
+}
+
 /// <summary>One fixture on the desk = one Caspar layer.</summary>
 public sealed class LayerConfig
 {
-    /// <summary>Channels used by the fixture (v1 map: bank, slot, transport).</summary>
-    public const int Footprint = 3;
+    public static int Footprint => Layers.ChannelMap.Footprint;
 
     public string Name { get; set; } = "Warstwa 1";
+    public DmxProtocol Protocol { get; set; } = DmxProtocol.Sacn;
+    /// <summary>sACN universe 1–63999, or Art-Net port-address 0–32767 (Net·256 + SubNet·16 + Universe).</summary>
     public ushort Universe { get; set; } = 1;
     /// <summary>DMX start address, 1-based.</summary>
     public int StartAddress { get; set; } = 1;
@@ -40,14 +56,18 @@ public sealed class LayerConfig
     /// <summary>How long bank/slot/transport must be stable before they are acted on.</summary>
     public int DebounceMs { get; set; } = 100;
     public SignalLossBehavior OnSignalLoss { get; set; } = SignalLossBehavior.Hold;
+    /// <summary>Send MIXER commands (opacity, volume, position, scale, rotation). Off = clip control only.</summary>
+    public bool ControlMixer { get; set; } = true;
 
     [JsonIgnore]
     public string Target => $"{CasparChannel}-{CasparLayer}";
 
     public IEnumerable<string> Validate()
     {
-        if (Universe is < 1 or > 63999)
-            yield return $"{Name}: universe poza zakresem 1–63999";
+        if (Protocol == DmxProtocol.Sacn && Universe is < 1 or > 63999)
+            yield return $"{Name}: universe sACN poza zakresem 1–63999";
+        if (Protocol == DmxProtocol.ArtNet && Universe > 32767)
+            yield return $"{Name}: universe Art-Net poza zakresem 0–32767";
         if (StartAddress < 1 || StartAddress + Footprint - 1 > 512)
             yield return $"{Name}: adres startowy poza zakresem 1–{512 - Footprint + 1}";
         if (CasparChannel < 1)
@@ -63,6 +83,7 @@ public sealed class BridgeConfig
 {
     public CasparConfig Caspar { get; set; } = new();
     public SacnConfig Sacn { get; set; } = new();
+    public ArtNetConfig ArtNet { get; set; } = new();
     public List<LayerConfig> Layers { get; set; } = [new()];
 
     public IEnumerable<string> Validate() => Layers.SelectMany(l => l.Validate());

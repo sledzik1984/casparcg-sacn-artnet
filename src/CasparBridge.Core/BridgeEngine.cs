@@ -10,37 +10,56 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace CasparBridge.Core;
 
 /// <summary>
-/// Wires DMX input → layer controllers → AMCP. Keeps the AMCP connection up and the media index loaded.
+/// Wires DMX inputs → layer controllers → AMCP. Keeps the AMCP connection up and the media index loaded.
 /// Commands are sent one at a time in the order the controllers produced them.
-/// Commands produced while Caspar is disconnected are dropped (a stale PLAY later would be worse).
+/// MIXER updates are coalesced per layer: while one is queued, newer DMX values replace it (latest wins).
+/// Commands produced while Caspar is disconnected are dropped (a stale PLAY later would be worse);
+/// MIXER state is re-sent in full after every (re)connect.
 /// </summary>
 public sealed class BridgeEngine : IAsyncDisposable
 {
+    private sealed class LayerState(LayerController controller)
+    {
+        public LayerController Controller { get; } = controller;
+        public MixerInputs? SentMixer;
+        public bool MixerFlushQueued;
+    }
+
+    /// <summary>Queue marker: send the layer's current MIXER values.</summary>
+    private sealed record FlushMixer : LayerAction
+    {
+        public static readonly FlushMixer Instance = new();
+        public override string? ToAmcp(AmcpTarget t) => null;
+    }
+
     private readonly BridgeConfig _config;
     private readonly IAmcpClient _amcp;
-    private readonly IDmxInput _input;
+    private readonly IReadOnlyDictionary<DmxProtocol, IDmxInput> _inputs;
     private readonly ILogger _log;
-    private readonly List<LayerController> _controllers;
+    private readonly List<LayerState> _layers;
     private readonly object _sync = new();
-    private readonly Channel<(LayerController Layer, LayerAction Action)> _queue =
-        Channel.CreateUnbounded<(LayerController, LayerAction)>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly Channel<(LayerState Layer, LayerAction Action)> _queue =
+        Channel.CreateUnbounded<(LayerState, LayerAction)>(new UnboundedChannelOptions { SingleReader = true });
     private readonly CancellationTokenSource _cts = new();
     private readonly List<Task> _tasks = [];
+    private readonly List<(IDmxInput Input, Action<DmxUniverseUpdate> Handler)> _subscriptions = [];
+    private volatile IReadOnlyDictionary<int, double> _channelFps = new Dictionary<int, double>();
 
-    public BridgeEngine(BridgeConfig config, IAmcpClient amcp, IDmxInput input, ILoggerFactory? loggers = null)
+    public BridgeEngine(BridgeConfig config, IAmcpClient amcp, IReadOnlyDictionary<DmxProtocol, IDmxInput> inputs,
+        ILoggerFactory? loggers = null)
     {
         loggers ??= NullLoggerFactory.Instance;
         _config = config;
         _amcp = amcp;
-        _input = input;
+        _inputs = inputs;
         _log = loggers.CreateLogger<BridgeEngine>();
         Library = new MediaLibrary(amcp, loggers.CreateLogger<MediaLibrary>());
-        _controllers = config.Layers.Select(l => new LayerController(l, () => Library.Current)).ToList();
+        _layers = config.Layers.Select(l => new LayerState(new LayerController(l, () => Library.Current))).ToList();
     }
 
     public MediaLibrary Library { get; }
 
-    public IReadOnlyList<LayerController> Layers => _controllers;
+    public IEnumerable<LayerController> Layers => _layers.Select(l => l.Controller);
 
     /// <summary>How often the AMCP connection is checked and retried.</summary>
     public TimeSpan ReconnectInterval { get; init; } = TimeSpan.FromSeconds(2);
@@ -51,40 +70,84 @@ public sealed class BridgeEngine : IAsyncDisposable
     public void Start()
     {
         var errors = _config.Validate().ToList();
+        foreach (var protocol in _config.Layers.Select(l => l.Protocol).Distinct())
+        {
+            if (!_inputs.ContainsKey(protocol))
+                errors.Add($"Brak wejścia {protocol}");
+        }
         if (errors.Count > 0)
             throw new InvalidOperationException("Błędna konfiguracja:\n" + string.Join("\n", errors));
 
-        Library.Changed += _ => Enqueue(c => c.Retry());
-        _input.UniverseChanged += OnUniverse;
+        Library.Changed += _ => Post(l => l.Controller.Retry());
 
         var ct = _cts.Token;
         _tasks.Add(Task.Run(() => ConnectionLoopAsync(ct)));
         _tasks.Add(Task.Run(() => TickLoopAsync(ct)));
         _tasks.Add(Task.Run(() => CommandLoopAsync(ct)));
 
-        _input.Start(_controllers.Select(c => c.Config.Universe).Distinct());
+        foreach (var group in _config.Layers.GroupBy(l => l.Protocol))
+        {
+            var input = _inputs[group.Key];
+            var protocol = group.Key;
+            Action<DmxUniverseUpdate> handler = u => OnUniverse(protocol, u);
+            input.UniverseChanged += handler;
+            _subscriptions.Add((input, handler));
+            input.Start(group.Select(l => l.Universe).Distinct());
+        }
     }
 
     private static long NowMs => Environment.TickCount64;
 
-    private void OnUniverse(DmxUniverseUpdate update)
+    private AmcpTarget TargetOf(LayerConfig c) =>
+        new(c.Target, _channelFps.TryGetValue(c.CasparChannel, out var fps) ? fps : _config.Caspar.FallbackFps);
+
+    private void OnUniverse(DmxProtocol protocol, DmxUniverseUpdate update)
     {
         var now = NowMs;
-        Enqueue(c => c.Config.Universe != update.Universe ? []
-            : update.HasSignal ? c.OnDmx(update.Data.Span, now)
-            : c.OnSignalLost());
+        lock (_sync)
+        {
+            foreach (var layer in _layers)
+            {
+                var c = layer.Controller;
+                if (c.Config.Protocol != protocol || c.Config.Universe != update.Universe)
+                    continue;
+                if (update.HasSignal)
+                {
+                    PostLocked(layer, c.OnDmx(update.Data.Span, now));
+                    RequestMixerFlushLocked(layer);
+                }
+                else
+                {
+                    PostLocked(layer, c.OnSignalLost());
+                }
+            }
+        }
     }
 
-    private void Enqueue(Func<LayerController, IReadOnlyList<LayerAction>> step)
+    private void Post(Func<LayerState, IReadOnlyList<LayerAction>> step)
     {
         lock (_sync)
         {
-            foreach (var controller in _controllers)
-            {
-                foreach (var action in step(controller))
-                    _queue.Writer.TryWrite((controller, action));
-            }
+            foreach (var layer in _layers)
+                PostLocked(layer, step(layer));
         }
+    }
+
+    private void PostLocked(LayerState layer, IReadOnlyList<LayerAction> actions)
+    {
+        foreach (var action in actions)
+            _queue.Writer.TryWrite((layer, action));
+    }
+
+    private void RequestMixerFlushLocked(LayerState layer)
+    {
+        if (!layer.Controller.Config.ControlMixer || layer.MixerFlushQueued
+            || layer.Controller.Mixer is not { } desired || desired == layer.SentMixer)
+        {
+            return;
+        }
+        layer.MixerFlushQueued = true;
+        _queue.Writer.TryWrite((layer, FlushMixer.Instance));
     }
 
     private async Task TickLoopAsync(CancellationToken ct)
@@ -95,7 +158,7 @@ public sealed class BridgeEngine : IAsyncDisposable
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
                 var now = NowMs;
-                Enqueue(c => c.Tick(now));
+                Post(l => l.Controller.Tick(now));
             }
         }
         catch (OperationCanceledException) { }
@@ -107,13 +170,45 @@ public sealed class BridgeEngine : IAsyncDisposable
         {
             await foreach (var (layer, action) in _queue.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
-                if (action is ClipNotFound missing)
-                    await HandleMissingClipAsync(layer, missing, ct).ConfigureAwait(false);
-                else if (action.ToAmcp(layer.Config.Target) is { } command)
-                    await SendAsync(layer, command, ct).ConfigureAwait(false);
+                switch (action)
+                {
+                    case FlushMixer:
+                        await SendMixerAsync(layer, ct).ConfigureAwait(false);
+                        break;
+                    case ClipNotFound missing:
+                        await HandleMissingClipAsync(layer.Controller, missing, ct).ConfigureAwait(false);
+                        break;
+                    default:
+                        if (action.ToAmcp(TargetOf(layer.Controller.Config)) is { } command)
+                            await SendAsync(layer.Controller, command, LogLevel.Information, ct).ConfigureAwait(false);
+                        break;
+                }
             }
         }
         catch (OperationCanceledException) { }
+    }
+
+    private async Task SendMixerAsync(LayerState layer, CancellationToken ct)
+    {
+        List<string> commands;
+        lock (_sync)
+        {
+            layer.MixerFlushQueued = false;
+            if (layer.Controller.Mixer is not { } desired || !_amcp.IsConnected)
+                return; // re-sent in full after connecting
+            commands = MixerCommands.Diff(layer.SentMixer, desired, layer.Controller.Config.Target).ToList();
+            layer.SentMixer = desired;
+        }
+
+        foreach (var command in commands)
+        {
+            if (!await SendAsync(layer.Controller, command, LogLevel.Debug, ct).ConfigureAwait(false))
+            {
+                lock (_sync)
+                    layer.SentMixer = null; // unknown now: re-send everything next time
+                return;
+            }
+        }
     }
 
     private async Task HandleMissingClipAsync(LayerController layer, ClipNotFound missing, CancellationToken ct)
@@ -137,28 +232,29 @@ public sealed class BridgeEngine : IAsyncDisposable
             _log.LogWarning("[{Layer}] Brak klipu: bank {Bank:000} slot {Slot:000}", layer.Config.Name, missing.Bank, missing.Slot);
     }
 
-    private async Task SendAsync(LayerController layer, string command, CancellationToken ct)
+    /// <returns>True when Caspar answered with a 2xx code.</returns>
+    private async Task<bool> SendAsync(LayerController layer, string command, LogLevel successLevel, CancellationToken ct)
     {
         if (!_amcp.IsConnected)
         {
             _log.LogWarning("[{Layer}] Brak połączenia z Casparem, pominięto: {Command}", layer.Config.Name, command);
             CommandSent?.Invoke(layer, command, null);
-            return;
+            return false;
         }
 
         try
         {
             var response = await _amcp.SendAsync(command, ct).ConfigureAwait(false);
-            if (response.IsSuccess)
-                _log.LogInformation("[{Layer}] {Command} → {Status}", layer.Config.Name, command, response.StatusLine);
-            else
-                _log.LogWarning("[{Layer}] {Command} → {Status}", layer.Config.Name, command, response.StatusLine);
+            _log.Log(response.IsSuccess ? successLevel : LogLevel.Warning,
+                "[{Layer}] {Command} → {Status}", layer.Config.Name, command, response.StatusLine);
             CommandSent?.Invoke(layer, command, response);
+            return response.IsSuccess;
         }
         catch (AmcpException ex)
         {
             _log.LogWarning("[{Layer}] {Command} nie powiodło się: {Error}", layer.Config.Name, command, ex.Message);
             CommandSent?.Invoke(layer, command, null);
+            return false;
         }
     }
 
@@ -176,7 +272,7 @@ public sealed class BridgeEngine : IAsyncDisposable
                         await _amcp.ConnectAsync(_config.Caspar.Host, _config.Caspar.Port, ct).ConfigureAwait(false);
                         _log.LogInformation("Połączono z CasparCG {Host}:{Port}", _config.Caspar.Host, _config.Caspar.Port);
                         reportedFailure = false;
-                        await Library.RefreshAsync(ct).ConfigureAwait(false);
+                        await OnConnectedAsync(ct).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -192,13 +288,42 @@ public sealed class BridgeEngine : IAsyncDisposable
         catch (OperationCanceledException) { }
     }
 
+    private async Task OnConnectedAsync(CancellationToken ct)
+    {
+        var info = await _amcp.SendAsync("INFO", ct).ConfigureAwait(false);
+        if (info.IsSuccess)
+        {
+            _channelFps = ChannelFormats.ParseInfo(info.Data);
+            foreach (var (channel, fps) in _channelFps)
+                _log.LogInformation("Kanał {Channel}: {Fps} fps", channel, fps);
+        }
+        foreach (var channel in _config.Layers.Select(l => l.CasparChannel).Distinct())
+        {
+            if (!_channelFps.ContainsKey(channel))
+                _log.LogWarning("Nieznany format kanału {Channel}, fade liczony dla {Fps} fps", channel, _config.Caspar.FallbackFps);
+        }
+
+        await Library.RefreshAsync(ct).ConfigureAwait(false);
+
+        lock (_sync)
+        {
+            foreach (var layer in _layers)
+            {
+                layer.SentMixer = null;
+                RequestMixerFlushLocked(layer);
+            }
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        _input.UniverseChanged -= OnUniverse;
+        foreach (var (input, handler) in _subscriptions)
+            input.UniverseChanged -= handler;
         _cts.Cancel();
         _queue.Writer.TryComplete();
         await Task.WhenAll(_tasks).ConfigureAwait(false);
-        _input.Dispose();
+        foreach (var input in _inputs.Values)
+            input.Dispose();
         await _amcp.DisposeAsync().ConfigureAwait(false);
         _cts.Dispose();
     }
