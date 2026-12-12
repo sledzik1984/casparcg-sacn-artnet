@@ -23,6 +23,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\CasparBridge.Core\CasparBridge.Core.csproj" />
     <ProjectReference Include="..\..\src\CasparBridge.Amcp\CasparBridge.Amcp.csproj" />
+    <ProjectReference Include="..\..\src\CasparBridge.Dmx\CasparBridge.Dmx.csproj" />
   </ItemGroup>
 
 </Project>

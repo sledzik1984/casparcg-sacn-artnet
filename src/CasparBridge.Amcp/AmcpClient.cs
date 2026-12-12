@@ -44,6 +44,19 @@ public sealed class AmcpClient : IAmcpClient
 
     public async Task ConnectAsync(string host, int port = DefaultPort, CancellationToken ct = default)
     {
+        await _sendLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await ConnectCoreAsync(host, port, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
+
+    private async Task ConnectCoreAsync(string host, int port, CancellationToken ct)
+    {
         await DisconnectAsync().ConfigureAwait(false);
 
         var tcp = new TcpClient { NoDelay = true };

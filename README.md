@@ -59,7 +59,7 @@ Pulpit (sACN / Art-Net)
 |----|---------|-------|
 | 1 | Bank | 0 = bez zmiany, 1–254 |
 | 2 | Slot | 0 = bez zmiany, 1–254 |
-| 3 | Transport | zakresy: play / pause / stop / clear (do ustalenia) |
+| 3 | Transport | 0–9 bez zmiany · 10–49 play · 50–89 pause · 90–129 stop · 130–169 clear · 170–255 zarezerwowane (bez zmiany) |
 | 4 | Opacity | 0–255 → 0.0–1.0 |
 | 5 | Volume | |
 | 6 | Loop | on/off |
@@ -73,11 +73,22 @@ Jeden fixture = jedna warstwa (kanał Caspara + numer warstwy). Liczba fixture'�
 
 ## Zachowanie
 
-- **Trigger:** zmiana pary (bank, slot) → `PLAY`. Wyzwalanie zboczem, nie poziomem.
-- **Debounce:** wartość musi być stabilna przez N ms (konfigurowalne), żeby wartości pośrednie nie odpaliły złego pliku.
+- **Debounce:** bank, slot i strefa transportu muszą być razem stabilne przez N ms (`debounceMs`, domyślnie 100), żeby wartości pośrednie nie odpaliły złego pliku.
+- **Wyzwalanie zboczem:** akcja tylko przy zmianie; bank/slot 0 i transport „bez zmiany” zachowują poprzednią wartość.
+- **Nowy klip (zmiana banku/slotu):**
+  - transport = play → `PLAY k-w "klip"` (cięcie),
+  - transport = pause → `LOAD k-w "klip"` (zamrożona pierwsza klatka),
+  - stop / clear / jeszcze nieustawiony → `LOADBG k-w "klip"` (gotowy w tle, niewidoczny).
+- **Transport:**
+  - → play: `RESUME`, gdy ten klip jest zapauzowany; `PLAY k-w` (tło → przód), gdy czeka w tle; inaczej `PLAY k-w "klip"`,
+  - → pause: `PAUSE` (tylko gdy gra),
+  - → stop: `STOP`,
+  - → clear: `CLEAR`.
+- Bridge śledzi stan warstwy, który sam ustawił. Nie odczytuje go z Caspara, więc ręczne zmiany na tej warstwie mogą go rozsynchronizować.
+- Komendy wygenerowane bez połączenia z Casparem są odrzucane (nie kolejkowane), połączenie jest ponawiane co 2 s.
 - **Parametry:** `MIXER` wysyłany tylko przy zmianie wartości.
-- **sACN:** obsługa priorytetów, wygrywa źródło o najwyższym priorytecie. Timeout źródła konfigurowalny.
-- **Brak sygnału DMX:** zachowanie konfigurowalne (trzymaj ostatni stan / clear).
+- **sACN:** multicast i unicast. Wygrywa źródło o najwyższym priorytecie; kilka źródeł o tym samym priorytecie łączone HTP. Pakiety preview, spoza kolejności i ze start code ≠ 0 są pomijane. Timeout źródła konfigurowalny (domyślnie 2,5 s), „stream terminated” usuwa źródło od razu.
+- **Brak sygnału DMX:** per warstwa `onSignalLoss`: `Hold` (trzymaj stan) albo `Clear` (`CLEAR` warstwy).
 
 ## Indeks mediów (bez ręcznego rescanu)
 
@@ -87,10 +98,20 @@ Jeden fixture = jedna warstwa (kanał Caspara + numer warstwy). Liczba fixture'�
 - Zmiana indeksu nie rusza aktualnie grających klipów.
 - Przycisk "Rescan" w UI jako opcja awaryjna.
 
+## Uruchomienie (wersja deweloperska, bez UI)
+
+```
+dotnet run --project src/CasparBridge.Cli                     # most; config: %AppData%\CasparBridge\config.json (tworzony przy pierwszym starcie)
+dotnet run --project src/CasparBridge.Cli -- run --config moj.json
+dotnet run --project src/CasparBridge.Cli -- send --universe 1 --values 1,2,20    # testowy nadajnik sACN: bank 1, slot 2, play
+```
+
+Logi: konsola + `%AppData%\CasparBridge\logs\`.
+
 ## Stack
 
 - C# / .NET 8, WPF.
-- sACN: biblioteka .NET (do wyboru przy implementacji, np. Haukcode.sACN).
+- sACN: własna implementacja E1.31 (parser, merger priorytetów, odbiornik UDP).
 - Art-Net: biblioteka .NET (np. Haukcode.ArtNet) albo własny parser (protokół prosty).
 - AMCP: własny klient TCP (protokół tekstowy).
 - Konfiguracja: JSON w `%AppData%`.
@@ -134,4 +155,4 @@ casparcg-dmx-bridge/
 - [x] Wersja CasparCG: 2.5.1 (`ec38d94 Stable`). Odpowiedzi: `200` = linie danych + pusta linia, `201` = jedna linia, `202` = brak danych, `400 ERROR` + linia z echem komendy.
 - [ ] Liczba kanałów i warstw do sterowania.
 - [ ] Docelowy pulpit (grandMA3?) i potrzeba profilu GDTF.
-- [ ] Zakresy wartości kanału Transport.
+- [x] Zakresy wartości kanału Transport (patrz mapa kanałów).
