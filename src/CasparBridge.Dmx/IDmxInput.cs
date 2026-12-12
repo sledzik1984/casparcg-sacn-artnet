@@ -17,4 +17,10 @@ public interface IDmxInput : IDisposable
     event Action<DmxUniverseUpdate>? UniverseChanged;
 
     void Start(IEnumerable<ushort> universes);
+
+    /// <summary>UDP port the input listens on, 0 before <see cref="Start"/>.</summary>
+    int LocalPort { get; }
+
+    /// <summary>Sources currently sending to the universe (for status display).</summary>
+    IReadOnlyList<DmxSourceInfo> GetSources(ushort universe);
 }

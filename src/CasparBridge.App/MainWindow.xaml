@@ -1,0 +1,290 @@
+<Window x:Class="CasparBridge.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:CasparBridge.App.ViewModels"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance vm:MainViewModel}"
+        Title="CasparCG DMX Bridge" Width="1180" Height="640" MinWidth="820" MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        Style="{StaticResource DarkWindow}">
+
+    <Window.Resources>
+        <!-- Status "pill": coloured dot + text, details in the tooltip. -->
+        <Style x:Key="Pill" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Bg2}" />
+            <Setter Property="CornerRadius" Value="11" />
+            <Setter Property="Padding" Value="10,3,12,3" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+        </Style>
+        <Style x:Key="Dot" TargetType="Ellipse">
+            <Setter Property="Width" Value="9" />
+            <Setter Property="Height" Value="9" />
+            <Setter Property="Margin" Value="0,0,7,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <!-- TextBox inside an editable DataGrid cell. -->
+        <Style x:Key="CellEdit" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="Padding" Value="2,1" />
+            <Setter Property="Margin" Value="-4,0" />
+        </Style>
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource FgDim}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,12,0" />
+        </Style>
+        <Style x:Key="FieldBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="Margin" Value="0,3" />
+            <Setter Property="Width" Value="220" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <!-- Header -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource Bg1}" Padding="16,10">
+            <DockPanel>
+                <TextBlock Text="CasparCG DMX Bridge" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Border Style="{StaticResource Pill}" ToolTip="{Binding CasparDetail}">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Style="{StaticResource Dot}" Fill="{Binding CasparHealth, Converter={StaticResource HealthBrush}}" />
+                            <TextBlock Text="{Binding CasparText}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Pill}" ToolTip="{Binding DmxDetail}"
+                            Visibility="{Binding DmxText, Converter={StaticResource NotEmpty}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Style="{StaticResource Dot}" Fill="{Binding DmxHealth, Converter={StaticResource HealthBrush}}" />
+                            <TextBlock Text="{Binding DmxText}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Pill}" ToolTip="{Binding MediaDetail}"
+                            Visibility="{Binding MediaText, Converter={StaticResource NotEmpty}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Style="{StaticResource Dot}" Fill="{Binding MediaHealth, Converter={StaticResource HealthBrush}}" />
+                            <TextBlock Text="{Binding MediaText}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Bridge not running -->
+        <Border DockPanel.Dock="Top" Background="#3A2224" BorderBrush="{StaticResource Error}" BorderThickness="0,0,0,1" Padding="16,8"
+                Visibility="{Binding BridgeError, Converter={StaticResource NotEmpty}}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Restart bridge" Command="{Binding RestartCommand}" Margin="12,0,0,0" />
+                <TextBlock Text="{Binding BridgeError}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+
+        <TabControl Padding="12">
+            <!-- Layers -->
+            <TabItem Header="Layers">
+                <DataGrid ItemsSource="{Binding Layers}" IsReadOnly="True">
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="DMX" Width="44">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Ellipse Width="10" Height="10" HorizontalAlignment="Center" ToolTip="{Binding Sources}"
+                                             Fill="{Binding HasSignal, Converter={StaticResource FlagBrush}}" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="Layer" Binding="{Binding Name}" Width="110" />
+                        <DataGridTextColumn Header="Input" Binding="{Binding Input}" Width="120" />
+                        <DataGridTextColumn Header="Caspar" Binding="{Binding Target}" Width="64" />
+                        <DataGridTextColumn Header="Bank / slot" Binding="{Binding Selection}" Width="84" />
+                        <DataGridTemplateColumn Header="Clip" Width="2*">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Clip}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Clip}"
+                                               Foreground="{Binding ClipMissing, Converter={StaticResource HighlightBrush}, ConverterParameter=Warn}" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="State" Binding="{Binding State}" Width="170" />
+                        <DataGridTextColumn Header="Transport" Binding="{Binding Transport}" Width="80" />
+                        <DataGridTemplateColumn Header="Last command" Width="3*">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding LastResult}"
+                                               Foreground="{Binding LastFailed, Converter={StaticResource HighlightBrush}}">
+                                        <Run Text="{Binding LastCommand, Mode=OneWay}" />
+                                        <Run Text="{Binding LastResult, Mode=OneWay}" Foreground="{StaticResource FgDim}" />
+                                    </TextBlock>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+
+            <!-- Media -->
+            <TabItem Header="Media">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="Refresh (CLS)" Command="{Binding RefreshMediaCommand}" />
+                        <TextBlock Text="{Binding MediaSummary}" Style="{StaticResource Dim}" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <DataGrid Grid.Row="1" ItemsSource="{Binding Media}" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Bank" Binding="{Binding Bank}" Width="60" />
+                            <DataGridTextColumn Header="Folder" Binding="{Binding Folder}" Width="2*" />
+                            <DataGridTextColumn Header="Slot" Binding="{Binding Slot}" Width="60" />
+                            <DataGridTextColumn Header="Clip" Binding="{Binding Clip}" Width="3*" />
+                            <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="80" />
+                            <DataGridTextColumn Header="Duration" Binding="{Binding Duration}" Width="90" />
+                            <DataGridTextColumn Header="fps" Binding="{Binding Fps}" Width="60" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel Grid.Row="2" Visibility="{Binding MediaIssues.Count, Converter={StaticResource NotEmpty}}">
+                        <TextBlock Text="ISSUES" Style="{StaticResource SectionHeader}" />
+                        <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding MediaIssues}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" Foreground="{StaticResource Warn}" Margin="0,1" TextWrapping="Wrap" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- Settings -->
+            <TabItem Header="Settings" DataContext="{Binding Settings}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,10,0,0">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                                <Button Content="Revert" Command="{Binding RevertCommand}" />
+                                <Button Content="Apply and restart" Style="{StaticResource AccentButton}" Margin="8,0,0,0"
+                                        Command="{Binding ApplyCommand}" Click="OnApplyClick" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="{Binding Message}" TextWrapping="Wrap"
+                                           Foreground="{Binding MessageIsError, Converter={StaticResource HighlightBrush}}" />
+                                <TextBlock Style="{StaticResource Dim}" FontSize="11" Margin="0,4,0,0">
+                                    <Run Text="Config file:" /> <Run Text="{Binding ConfigPath, Mode=OneWay}" />
+                                </TextBlock>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,0,8,0">
+                            <WrapPanel>
+                                <StackPanel Margin="0,0,48,0">
+                                    <TextBlock Text="CASPARCG" Style="{StaticResource SectionHeader}" Margin="0,0,0,6" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="140" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition /><RowDefinition /><RowDefinition />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="Host" Style="{StaticResource FieldLabel}" />
+                                        <TextBox Grid.Column="1" Style="{StaticResource FieldBox}" Text="{Binding Caspar.Host, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Grid.Row="1" Text="AMCP port" Style="{StaticResource FieldLabel}" />
+                                        <TextBox Grid.Row="1" Grid.Column="1" Style="{StaticResource FieldBox}" Text="{Binding Caspar.Port, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Grid.Row="2" Text="Fallback fps" Style="{StaticResource FieldLabel}"
+                                                   ToolTip="Used for fade times when the channel format cannot be read with INFO" />
+                                        <TextBox Grid.Row="2" Grid.Column="1" Style="{StaticResource FieldBox}" Text="{Binding Caspar.FallbackFps, UpdateSourceTrigger=PropertyChanged}" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <StackPanel>
+                                    <TextBlock Text="DMX INPUT" Style="{StaticResource SectionHeader}" Margin="0,0,0,6" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="196" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="sACN network interface" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox Grid.Column="1" Width="280" Margin="0,3" HorizontalAlignment="Left"
+                                                  ItemsSource="{Binding Interfaces}" DisplayMemberPath="Label"
+                                                  SelectedItem="{Binding SelectedInterface}" />
+                                        <TextBlock Grid.Row="1" Text="sACN port" Style="{StaticResource FieldLabel}" />
+                                        <TextBox Grid.Row="1" Grid.Column="1" Style="{StaticResource FieldBox}" Text="{Binding Sacn.Port, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Grid.Row="2" Text="sACN source timeout (ms)" Style="{StaticResource FieldLabel}" />
+                                        <TextBox Grid.Row="2" Grid.Column="1" Style="{StaticResource FieldBox}" Text="{Binding Sacn.SourceTimeoutMs, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Grid.Row="3" Text="Art-Net port" Style="{StaticResource FieldLabel}" />
+                                        <TextBox Grid.Row="3" Grid.Column="1" Style="{StaticResource FieldBox}" Text="{Binding ArtNet.Port, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Grid.Row="4" Text="Art-Net source timeout (ms)" Style="{StaticResource FieldLabel}" />
+                                        <TextBox Grid.Row="4" Grid.Column="1" Style="{StaticResource FieldBox}" Text="{Binding ArtNet.SourceTimeoutMs, UpdateSourceTrigger=PropertyChanged}" />
+                                    </Grid>
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <DockPanel Margin="0,18,0,6">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Content="Add layer" Command="{Binding AddLayerCommand}" />
+                                    <Button Content="Remove" Command="{Binding RemoveLayerCommand}" Margin="8,0,0,0" />
+                                </StackPanel>
+                                <TextBlock Text="LAYERS  (one fixture of 25 channels = one Caspar layer)" Style="{StaticResource SectionHeader}"
+                                           Margin="0" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <DataGrid x:Name="LayersGrid" ItemsSource="{Binding Layers}" SelectedItem="{Binding SelectedLayer}"
+                                      RowHeight="32" MinHeight="80">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="2*" EditingElementStyle="{StaticResource CellEdit}" />
+                                    <DataGridTemplateColumn Header="Protocol" Width="100">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <ComboBox ItemsSource="{x:Static vm:SettingsViewModel.Protocols}"
+                                                          SelectedItem="{Binding Protocol, UpdateSourceTrigger=PropertyChanged}">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding Converter={StaticResource ProtocolName}}" />
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="Universe" Binding="{Binding Universe}" Width="80" EditingElementStyle="{StaticResource CellEdit}" />
+                                    <DataGridTextColumn Header="Start address" Binding="{Binding StartAddress}" Width="100" EditingElementStyle="{StaticResource CellEdit}" />
+                                    <DataGridTextColumn Header="Caspar channel" Binding="{Binding CasparChannel}" Width="110" EditingElementStyle="{StaticResource CellEdit}" />
+                                    <DataGridTextColumn Header="Caspar layer" Binding="{Binding CasparLayer}" Width="100" EditingElementStyle="{StaticResource CellEdit}" />
+                                    <DataGridTextColumn Header="Debounce (ms)" Binding="{Binding DebounceMs}" Width="110" EditingElementStyle="{StaticResource CellEdit}" />
+                                    <DataGridTemplateColumn Header="On signal loss" Width="120">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <ComboBox ItemsSource="{x:Static vm:SettingsViewModel.SignalLossOptions}"
+                                                          SelectedItem="{Binding OnSignalLoss, UpdateSourceTrigger=PropertyChanged}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Header="Mixer" Width="64">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <CheckBox HorizontalAlignment="Center" ToolTip="Send MIXER commands (opacity, volume, position, scale, rotation)"
+                                                          IsChecked="{Binding ControlMixer, UpdateSourceTrigger=PropertyChanged}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <TextBlock Style="{StaticResource Dim}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       Text="sACN universe 1–63999. Art-Net universe = port-address 0–32767 (Net·256 + Sub-Net·16 + Universe). A fixture uses 25 channels, so the start address is 1–488." />
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

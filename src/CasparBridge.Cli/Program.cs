@@ -16,10 +16,10 @@ using Serilog.Extensions.Logging;
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
 var command = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "run";
-var options = ParseOptions(args.SkipWhile(a => !a.StartsWith("--")).ToArray());
 
 try
 {
+    var options = ParseOptions(args.SkipWhile(a => !a.StartsWith("--")).ToArray());
     return command switch
     {
         "run" => await RunAsync(options),
@@ -56,26 +56,10 @@ static async Task<int> RunAsync(Dictionary<string, string> options)
                 l.DebounceMs, l.OnSignalLoss, l.ControlMixer ? "yes" : "no");
 
         using var loggers = new SerilogLoggerFactory(Log.Logger);
-        var inputs = new Dictionary<DmxProtocol, IDmxInput>();
-        if (config.Layers.Any(l => l.Protocol == DmxProtocol.Sacn))
-        {
-            inputs[DmxProtocol.Sacn] = new SacnReceiver(new SacnReceiverOptions
-            {
-                InterfaceAddress = string.IsNullOrWhiteSpace(config.Sacn.InterfaceAddress) ? null : IPAddress.Parse(config.Sacn.InterfaceAddress),
-                Port = config.Sacn.Port,
-                SourceTimeoutMs = config.Sacn.SourceTimeoutMs,
-            }, loggers.CreateLogger<SacnReceiver>());
-        }
-        if (config.Layers.Any(l => l.Protocol == DmxProtocol.ArtNet))
-        {
-            inputs[DmxProtocol.ArtNet] = new ArtNetReceiver(new ArtNetReceiverOptions
-            {
-                Port = config.ArtNet.Port,
-                SourceTimeoutMs = config.ArtNet.SourceTimeoutMs,
-            }, loggers.CreateLogger<ArtNetReceiver>());
-        }
-
-        await using var engine = new BridgeEngine(config, new AmcpClient(), inputs, loggers);
+        var errors = config.Validate().ToList();
+        if (errors.Count > 0)
+            throw new InvalidOperationException("Invalid configuration:\n" + string.Join("\n", errors));
+        await using var engine = BridgeFactory.Create(config, loggers);
         engine.Start();
 
         var stop = new TaskCompletionSource();

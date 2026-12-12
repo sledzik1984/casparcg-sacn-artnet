@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using CasparBridge.Amcp;
 using CasparBridge.Core;
 using CasparBridge.Core.Config;
+using CasparBridge.Core.Layers;
 using CasparBridge.Dmx;
 
 namespace CasparBridge.Tests;
@@ -86,6 +87,10 @@ internal sealed class FakeDmxInput : IDmxInput
 
     public void Start(IEnumerable<ushort> universes) => Universes = universes.ToArray();
 
+    public int LocalPort => 0;
+
+    public IReadOnlyList<DmxSourceInfo> GetSources(ushort universe) => [];
+
     public void Send(ushort universe, int address, params byte[] values)
     {
         var data = new byte[DmxUniverse.Size];
@@ -135,6 +140,35 @@ public sealed class BridgeEngineTests : IAsyncLifetime
     {
         await _engine.DisposeAsync();
         await _caspar.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Status_reports_signal_clip_and_last_command()
+    {
+        _sacn.Send(2, 1, 1, 2, 20);
+        Assert.Equal("PLAY 1-10 \"001_TEST/002_SECOND\"", await _caspar.NextCommandAsync());
+
+        LayerStatus? a = null;
+        for (var i = 0; i < 100 && a?.LastResult is null; i++)
+        {
+            await Task.Delay(10);
+            a = _engine.GetStatus().Layers.Single(l => l.Name == "A");
+        }
+
+        var status = _engine.GetStatus();
+        Assert.True(status.Connected);
+        Assert.Equal(50, status.ChannelFps[1]);
+        Assert.Null(status.MediaError);
+        Assert.NotNull(a);
+        Assert.True(a.HasSignal);
+        Assert.Equal((1, 2), (a.Bank, a.Slot));
+        Assert.Equal(Transport.Play, a.Transport);
+        Assert.Equal("001_TEST/002_SECOND", a.Clip);
+        Assert.Equal(LayerPlayState.Playing, a.PlayState);
+        Assert.Equal("PLAY 1-10 \"001_TEST/002_SECOND\"", a.LastCommand);
+        Assert.Equal("202 PLAY OK", a.LastResult);
+        Assert.False(a.LastCommandFailed);
+        Assert.False(status.Layers.Single(l => l.Name == "Art").HasSignal);
     }
 
     [Fact]

@@ -23,6 +23,11 @@ public sealed class BridgeEngine : IAsyncDisposable
         public LayerController Controller { get; } = controller;
         public MixerInputs? SentMixer;
         public bool MixerFlushQueued;
+        public bool HasSignal;
+        public string? LastCommand;
+        public string? LastResult;
+        public bool LastCommandFailed;
+        public DateTime? LastCommandAt;
     }
 
     /// <summary>Queue marker: send the layer's current MIXER values.</summary>
@@ -44,6 +49,7 @@ public sealed class BridgeEngine : IAsyncDisposable
     private readonly List<Task> _tasks = [];
     private readonly List<(IDmxInput Input, Action<DmxUniverseUpdate> Handler)> _subscriptions = [];
     private volatile IReadOnlyDictionary<int, double> _channelFps = new Dictionary<int, double>();
+    private volatile string? _connectionError;
 
     public BridgeEngine(BridgeConfig config, IAmcpClient amcp, IReadOnlyDictionary<DmxProtocol, IDmxInput> inputs,
         ILoggerFactory? loggers = null)
@@ -111,6 +117,7 @@ public sealed class BridgeEngine : IAsyncDisposable
                 var c = layer.Controller;
                 if (c.Config.Protocol != protocol || c.Config.Universe != update.Universe)
                     continue;
+                layer.HasSignal = update.HasSignal;
                 if (update.HasSignal)
                 {
                     PostLocked(layer, c.OnDmx(update.Data.Span, now));
@@ -176,11 +183,11 @@ public sealed class BridgeEngine : IAsyncDisposable
                         await SendMixerAsync(layer, ct).ConfigureAwait(false);
                         break;
                     case ClipNotFound missing:
-                        await HandleMissingClipAsync(layer.Controller, missing, ct).ConfigureAwait(false);
+                        await HandleMissingClipAsync(layer, missing, ct).ConfigureAwait(false);
                         break;
                     default:
                         if (action.ToAmcp(TargetOf(layer.Controller.Config)) is { } command)
-                            await SendAsync(layer.Controller, command, LogLevel.Information, ct).ConfigureAwait(false);
+                            await SendAsync(layer, command, LogLevel.Information, ct).ConfigureAwait(false);
                         break;
                 }
             }
@@ -202,7 +209,7 @@ public sealed class BridgeEngine : IAsyncDisposable
 
         foreach (var command in commands)
         {
-            if (!await SendAsync(layer.Controller, command, LogLevel.Debug, ct).ConfigureAwait(false))
+            if (!await SendAsync(layer, command, LogLevel.Debug, ct).ConfigureAwait(false))
             {
                 lock (_sync)
                     layer.SentMixer = null; // unknown now: re-send everything next time
@@ -211,8 +218,9 @@ public sealed class BridgeEngine : IAsyncDisposable
         }
     }
 
-    private async Task HandleMissingClipAsync(LayerController layer, ClipNotFound missing, CancellationToken ct)
+    private async Task HandleMissingClipAsync(LayerState state, ClipNotFound missing, CancellationToken ct)
     {
+        var layer = state.Controller;
         _log.LogInformation("[{Layer}] Bank {Bank:000} slot {Slot:000} not in the index, refreshing CLS",
             layer.Config.Name, missing.Bank, missing.Slot);
         try
@@ -229,15 +237,23 @@ public sealed class BridgeEngine : IAsyncDisposable
         lock (_sync)
             stillMissing = layer.Unresolved == (missing.Bank, missing.Slot);
         if (stillMissing)
+        {
             _log.LogWarning("[{Layer}] No clip: bank {Bank:000} slot {Slot:000}", layer.Config.Name, missing.Bank, missing.Slot);
+            Record(state, $"bank {missing.Bank:000} slot {missing.Slot:000}", "not in the media index", failed: true);
+        }
     }
 
     /// <returns>True when Caspar answered with a 2xx code.</returns>
-    private async Task<bool> SendAsync(LayerController layer, string command, LogLevel successLevel, CancellationToken ct)
+    private async Task<bool> SendAsync(LayerState state, string command, LogLevel successLevel, CancellationToken ct)
     {
+        var layer = state.Controller;
+        // MIXER commands (sent at Debug level) are too frequent to be the "last command" of a layer.
+        var record = successLevel >= LogLevel.Information;
         if (!_amcp.IsConnected)
         {
             _log.LogWarning("[{Layer}] Not connected to Caspar, dropped: {Command}", layer.Config.Name, command);
+            if (record)
+                Record(state, command, "dropped: not connected", failed: true);
             CommandSent?.Invoke(layer, command, null);
             return false;
         }
@@ -247,15 +263,58 @@ public sealed class BridgeEngine : IAsyncDisposable
             var response = await _amcp.SendAsync(command, ct).ConfigureAwait(false);
             _log.Log(response.IsSuccess ? successLevel : LogLevel.Warning,
                 "[{Layer}] {Command} → {Status}", layer.Config.Name, command, response.StatusLine);
+            if (record || !response.IsSuccess)
+                Record(state, command, response.StatusLine, failed: !response.IsSuccess);
             CommandSent?.Invoke(layer, command, response);
             return response.IsSuccess;
         }
         catch (AmcpException ex)
         {
             _log.LogWarning("[{Layer}] {Command} failed: {Error}", layer.Config.Name, command, ex.Message);
+            Record(state, command, ex.Message, failed: true);
             CommandSent?.Invoke(layer, command, null);
             return false;
         }
+    }
+
+    private void Record(LayerState state, string command, string result, bool failed)
+    {
+        lock (_sync)
+        {
+            state.LastCommand = command;
+            state.LastResult = result;
+            state.LastCommandFailed = failed;
+            state.LastCommandAt = DateTime.Now;
+        }
+    }
+
+    /// <summary>Snapshot for status display. Safe to call from any thread.</summary>
+    public BridgeStatus GetStatus()
+    {
+        // Sources are read before taking _sync: inputs raise events under their own lock and then take _sync.
+        var sources = _layers
+            .Select(l => _inputs.TryGetValue(l.Controller.Config.Protocol, out var input)
+                ? input.GetSources(l.Controller.Config.Universe)
+                : (IReadOnlyList<DmxSourceInfo>)[])
+            .ToList();
+        var ports = _inputs.ToDictionary(i => i.Key, i => i.Value.LocalPort);
+
+        List<LayerStatus> layers;
+        lock (_sync)
+        {
+            layers = _layers.Select((l, i) =>
+            {
+                var c = l.Controller;
+                return new LayerStatus(c.Config.Name, c.Config.Protocol, c.Config.Universe, c.Config.StartAddress,
+                    c.Config.Target, l.HasSignal, sources[i], c.Bank, c.Slot, c.Transport, c.ForegroundClip, c.PlayState,
+                    c.Looping, c.FadeOutArmed, c.BackgroundClip, c.Unresolved, l.LastCommand, l.LastResult,
+                    l.LastCommandFailed, l.LastCommandAt);
+            }).ToList();
+        }
+
+        var connected = _amcp.IsConnected;
+        return new BridgeStatus(connected, _config.Caspar.Host, _config.Caspar.Port, connected ? null : _connectionError,
+            _channelFps, ports, Library.LastError, layers);
     }
 
     private async Task ConnectionLoopAsync(CancellationToken ct)
@@ -271,11 +330,13 @@ public sealed class BridgeEngine : IAsyncDisposable
                     {
                         await _amcp.ConnectAsync(_config.Caspar.Host, _config.Caspar.Port, ct).ConfigureAwait(false);
                         _log.LogInformation("Connected to CasparCG {Host}:{Port}", _config.Caspar.Host, _config.Caspar.Port);
+                        _connectionError = null;
                         reportedFailure = false;
                         await OnConnectedAsync(ct).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
+                        _connectionError = ex.Message;
                         if (!reportedFailure)
                             _log.LogWarning("Cannot connect to CasparCG {Host}:{Port}: {Error}. Retrying every {Interval} s",
                                 _config.Caspar.Host, _config.Caspar.Port, ex.Message, ReconnectInterval.TotalSeconds);

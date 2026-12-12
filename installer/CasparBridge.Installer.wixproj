@@ -1,0 +1,22 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <!--
+    Builds the MSI from the published app in artifacts/publish (self-contained single file).
+    Publish the app first: see "Building" in the README for the exact commands.
+    Version must be numeric (major.minor.build).
+  -->
+
+  <PropertyGroup>
+    <OutputName>CasparBridge-$(Version)-x64</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\</PublishDir>
+    <DefineConstants>Version=$(Version);PublishDir=$(PublishDir);AppIcon=$(MSBuildThisFileDirectory)..\src\CasparBridge.App\Assets\app.ico</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Firewall.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+</Project>

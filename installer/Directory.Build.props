@@ -1,0 +1,6 @@
+<Project>
+  <!-- Stops the C# settings of the root Directory.Build.props from applying to the WiX project. -->
+  <PropertyGroup>
+    <Version Condition="'$(Version)' == ''">0.1.0</Version>
+  </PropertyGroup>
+</Project>

@@ -482,3 +482,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# The macOS rule *.app above also matches this project folder (git ignores case on Windows).
+!/src/CasparBridge.App/

@@ -86,7 +86,34 @@ public sealed class BridgeConfig
     public ArtNetConfig ArtNet { get; set; } = new();
     public List<LayerConfig> Layers { get; set; } = [new()];
 
-    public IEnumerable<string> Validate() => Layers.SelectMany(l => l.Validate());
+    public IEnumerable<string> Validate()
+    {
+        if (string.IsNullOrWhiteSpace(Caspar.Host))
+            yield return "Caspar host is empty";
+        if (Caspar.Port is < 1 or > 65535)
+            yield return "Caspar port out of range 1–65535";
+        if (Caspar.FallbackFps <= 0)
+            yield return "Fallback fps must be > 0";
+        if (!string.IsNullOrWhiteSpace(Sacn.InterfaceAddress)
+            && !(System.Net.IPAddress.TryParse(Sacn.InterfaceAddress, out var nic) && nic.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork))
+            yield return $"sACN interface is not an IPv4 address: {Sacn.InterfaceAddress}";
+        if (Sacn.Port is < 1 or > 65535 || ArtNet.Port is < 1 or > 65535)
+            yield return "DMX port out of range 1–65535";
+        if (Sacn.SourceTimeoutMs <= 0 || ArtNet.SourceTimeoutMs <= 0)
+            yield return "Source timeout must be > 0";
+        if (Layers.Count == 0)
+            yield return "No layers configured";
+
+        foreach (var error in Layers.SelectMany(l => l.Validate()))
+            yield return error;
+
+        foreach (var group in Layers.GroupBy(l => l.Target).Where(g => g.Count() > 1))
+            yield return $"Caspar layer {group.Key} is used by more than one layer: {string.Join(", ", group.Select(l => l.Name))}";
+    }
+
+    /// <summary>Deep copy (through JSON), for editing without touching the running configuration.</summary>
+    public BridgeConfig Clone() =>
+        JsonSerializer.Deserialize<BridgeConfig>(JsonSerializer.Serialize(this, JsonOptions), JsonOptions)!;
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {

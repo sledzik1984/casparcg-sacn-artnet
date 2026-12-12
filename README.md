@@ -120,7 +120,45 @@ One fixture = one layer (Caspar channel + layer number). The number of fixtures 
 - A trigger for a missing bank/slot → one `CLS` and a retry.
 - Planned (step 5): `CLS` polling every 3–5 s, `FileSystemWatcher` when the media folder is reachable, a "Rescan" button. Index changes do not affect clips that are already playing.
 
-## Running (development build, no UI yet)
+## Installation
+
+Download `CasparBridge-<version>-x64.msi` from [Releases](https://github.com/sledzik1984/casparcg-sacn-artnet/releases) and run it.
+
+- Installs to `Program Files\CasparCG DMX Bridge` (per machine, needs administrator rights) with a Start menu shortcut.
+- Self-contained: no .NET installation needed. Windows 10/11 x64.
+- Adds a Windows Firewall exception for the application, so incoming sACN / Art-Net (UDP) is not blocked.
+- A newer MSI replaces the installed version. The configuration in `%AppData%\CasparBridge` is kept on upgrade and uninstall.
+- The MSI is not code-signed yet, so Windows SmartScreen may warn on first run.
+
+## Building
+
+Every push and pull request is built by GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)): tests, self-contained app, MSI (downloadable from the workflow run as an artifact). Pushing a tag `v1.2.3` also publishes a GitHub release with the MSI (`v1.2.3-beta.1` → pre-release).
+
+Locally (needs the .NET 8 SDK; WiX is restored from NuGet):
+
+```
+dotnet test CasparBridge.sln
+dotnet publish src/CasparBridge.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:Version=1.2.3 -o artifacts/publish
+dotnet build installer/CasparBridge.Installer.wixproj -c Release -p:Version=1.2.3 -o artifacts/msi
+```
+
+## Application (WPF)
+
+```
+dotnet run --project src/CasparBridge.App                     # or run CasparBridge.exe from the build output
+dotnet run --project src/CasparBridge.App -- --minimized      # start in the notification area
+dotnet run --project src/CasparBridge.App -- --config my.json # another config file
+```
+
+- The bridge starts at once with the saved configuration (`%AppData%\CasparBridge\config.json`, created on first start).
+- **Layers:** per layer the DMX signal (tooltip: sources and priorities), input, Caspar layer, bank/slot, clip, state (playing / paused / loop / fade-out armed), transport and the last command with Caspar's answer.
+- **Media:** the bank/slot index from `CLS` with duration and fps, naming issues, and a Refresh button.
+- **Settings:** Caspar host/port, sACN network interface, ports and timeouts, and the layer list (add / remove / edit). "Apply and restart" validates, saves the file and restarts the bridge; "Revert" drops the edits.
+- The header shows Caspar, DMX input and media status; the tray icon has the same colour (green / amber / red).
+- Closing the window keeps the bridge running in the notification area; Exit is in the tray icon menu. A second start opens the window of the running instance.
+- Logs: `%AppData%\CasparBridge\logs\app-*.log`.
+
+## Command line (headless, test sender)
 
 ```
 dotnet run --project src/CasparBridge.Cli                     # bridge; config: %AppData%\CasparBridge\config.json (created on first start)
@@ -129,7 +167,7 @@ dotnet run --project src/CasparBridge.Cli -- send --universe 1 --values 1,2,20  
 dotnet run --project src/CasparBridge.Cli -- send --protocol artnet --universe 0 --values 1,1,20,255,255,0,10,w32768,w32768,w16384,w32768
 ```
 
-In `--values`, plain numbers are bytes and `wN` is a 16-bit value (two channels). Logs go to the console and `%AppData%\CasparBridge\logs\`; `--verbose` also shows MIXER commands.
+In `--values`, plain numbers are bytes and `wN` is a 16-bit value (two channels). Logs go to the console and `%AppData%\CasparBridge\logs\bridge-*.log`; `--verbose` also shows MIXER commands. The CLI and the application read the same config file; run only one of them at a time, because both listen on the same UDP ports.
 
 Example `config.json`:
 
@@ -147,11 +185,11 @@ Example `config.json`:
 
 ## Stack
 
-- C# / .NET 8. WPF for the UI (planned).
+- C# / .NET 8. WPF for the UI (dark theme, no third-party UI libraries; WinForms only for the tray icon).
 - sACN and Art-Net: own implementation (parsers, shared priority/HTP merger, UDP receivers).
 - AMCP: own TCP client (text protocol).
 - Configuration: JSON in `%AppData%`.
-- Logging: Serilog, console + file (live view in the UI planned).
+- Logging: Serilog, file (and console in the CLI).
 
 ## Repository layout
 
@@ -160,7 +198,10 @@ Example `config.json`:
 │   ├── CasparBridge.Amcp/        # AMCP client, CLS parser
 │   ├── CasparBridge.Dmx/         # sACN + Art-Net receivers, DMX merger
 │   ├── CasparBridge.Core/        # media index, layer controller, MIXER mapping, engine, config
-│   └── CasparBridge.Cli/         # headless runner + test sender (until the WPF app exists)
+│   ├── CasparBridge.App/         # WPF application: status, media index, settings, tray icon
+│   └── CasparBridge.Cli/         # headless runner + test sender
+├── installer/                    # WiX v5 MSI (Package.wxs)
+├── .github/workflows/            # CI: build, test, MSI, release on tag
 └── tests/
     └── CasparBridge.Tests/
 ```
@@ -170,10 +211,10 @@ Example `config.json`:
 1. ✅ AMCP client + `CLS` parser + bank/slot index (tested against sample responses).
 2. ✅ sACN input, one layer, bank + slot + transport.
 3. ✅ MIXER parameters (opacity, volume, position, scale, rotation; 16-bit), loop, fade time, Art-Net, play once with fade-out.
-4. Several layers / Caspar channels, configuration in the UI (WPF).
+4. ✅ Several layers / Caspar channels, WPF application (status, media index, configuration, tray icon).
 5. Automatic index refresh (polling + watcher).
 6. GDTF profile export (grandMA3), if needed.
-7. Installer / single-file publish.
+7. ✅ Installer (MSI, WiX) / self-contained single-file publish, built by GitHub Actions.
 
 Later:
 

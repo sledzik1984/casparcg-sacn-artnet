@@ -3,6 +3,9 @@ using CasparBridge.Core.Media;
 
 namespace CasparBridge.Core.Layers;
 
+/// <summary>What the controller believes is in the layer's foreground.</summary>
+public enum LayerPlayState { Empty, Playing, Paused }
+
 /// <summary>
 /// Turns the DMX channels of one fixture into actions on one Caspar layer.
 ///
@@ -66,6 +69,17 @@ public sealed class LayerController
 
     /// <summary>Latest MIXER channel values, or null before the first DMX frame.</summary>
     public MixerInputs? Mixer { get; private set; }
+
+    public int? Bank => _bank;
+    public int? Slot => _slot;
+    public Transport Transport => _transport;
+
+    /// <summary>Clip the controller believes is in the foreground (it may have ended in Caspar).</summary>
+    public string? ForegroundClip => _fgClip;
+    public LayerPlayState PlayState => (LayerPlayState)_fg;
+    public bool Looping => _fgLoop;
+    public bool FadeOutArmed => _armed;
+    public string? BackgroundClip => _bg?.Name;
 
     /// <param name="universe">Merged universe data, slot 1 at index 0.</param>
     public IReadOnlyList<LayerAction> OnDmx(ReadOnlySpan<byte> universe, long nowMs)

@@ -21,6 +21,9 @@ public sealed class MediaLibrary
 
     public MediaIndex Current => _current;
 
+    /// <summary>Why the last refresh failed, null after a successful one.</summary>
+    public string? LastError { get; private set; }
+
     /// <summary>Raised after a refresh that changed the listing.</summary>
     public event Action<MediaIndex>? Changed;
 
@@ -29,7 +32,17 @@ public sealed class MediaLibrary
         await _refreshLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var files = await _amcp.ListMediaAsync(ct).ConfigureAwait(false);
+            IReadOnlyList<MediaFile> files;
+            try
+            {
+                files = await _amcp.ListMediaAsync(ct).ConfigureAwait(false);
+            }
+            catch (AmcpException ex)
+            {
+                LastError = ex.Message;
+                throw;
+            }
+            LastError = null;
             if (files.SequenceEqual(_lastFiles))
                 return _current;
 

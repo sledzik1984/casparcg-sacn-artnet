@@ -6,4 +6,11 @@
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <PropertyGroup>
+    <!-- Overridden by CI from the git tag (v1.2.3 → 1.2.3). -->
+    <Version Condition="'$(Version)' == ''">0.1.0</Version>
+    <Company>sledzik1984</Company>
+    <Product>CasparCG DMX Bridge</Product>
+    <Copyright>Copyright (c) 2026 sledzik1984</Copyright>
+  </PropertyGroup>
 </Project>

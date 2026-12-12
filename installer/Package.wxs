@@ -1,0 +1,56 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
+
+  <!-- UpgradeCode must never change: it ties all versions together so that a new MSI replaces the old one. -->
+  <Package Name="CasparCG DMX Bridge"
+           Manufacturer="sledzik1984"
+           Version="$(Version)"
+           UpgradeCode="574C30D9-98BA-47D9-8F46-778CEF7C767D"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon" SourceFile="$(AppIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/sledzik1984/casparcg-sacn-artnet" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="CasparCG DMX Bridge" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="CasparCG DMX Bridge">
+      <ComponentRef Id="AppExe" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+
+    <!-- Self-contained single-file build: the whole application is one exe. -->
+    <Component Id="AppExe" Directory="INSTALLFOLDER">
+      <File Id="CasparBridgeExe" Source="$(PublishDir)CasparBridge.exe" KeyPath="yes">
+        <!-- sACN (UDP 5568) and Art-Net (UDP 6454) arrive as incoming UDP: allow the program through the firewall. -->
+        <fw:FirewallException Name="CasparCG DMX Bridge" Description="sACN and Art-Net input" Scope="any" Profile="all" />
+      </File>
+    </Component>
+
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">
+      <Shortcut Id="AppShortcut" Name="CasparCG DMX Bridge" Description="Control CasparCG from a lighting desk"
+                Target="[INSTALLFOLDER]CasparBridge.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKCU" Key="Software\CasparBridge" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- Dialogs: welcome, licence, install folder, progress, finish (with "Launch"). -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
+
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch CasparCG DMX Bridge" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#CasparBridgeExe]" />
+    <CustomAction Id="LaunchApplication" BinaryRef="Wix4UtilCA_X64" DllEntry="WixShellExec" Impersonate="yes" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+    </UI>
+  </Package>
+</Wix>
