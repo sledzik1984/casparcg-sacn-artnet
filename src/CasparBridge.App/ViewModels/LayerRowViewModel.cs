@@ -51,6 +51,7 @@ public sealed class LayerRowViewModel : ObservableObject
 
         State = s.PlayState switch
         {
+            LayerPlayState.Paused when s.Held => "Held · opacity 0",
             LayerPlayState.Playing when s.FadeOutArmed => "Playing · fade-out armed",
             LayerPlayState.Playing when s.Looping => "Playing · loop",
             LayerPlayState.Playing => "Playing",

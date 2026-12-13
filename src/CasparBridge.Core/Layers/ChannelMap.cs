@@ -17,8 +17,8 @@ public static class ChannelMap
     public const int PosY = 9;          // 16 bit
     public const int Scale = 11;        // 16 bit
     public const int Rotation = 13;     // 16 bit
-    public const int Saturation = 15;   // reserved
-    public const int BlendMode = 16;    // reserved
+    public const int Saturation = 15;   // 128 = normal
+    public const int BlendMode = 16;    // see BlendModes
     public const int CropLeft = 17;     // 16 bit, reserved
     public const int CropTop = 19;      // 16 bit, reserved
     public const int CropRight = 21;    // 16 bit, reserved
@@ -31,14 +31,21 @@ public static class ChannelMap
 }
 
 /// <summary>Raw MIXER-related channel values of one fixture. Compared as raw values, so change detection is exact.</summary>
-public readonly record struct MixerInputs(byte Opacity, byte Volume, ushort PosX, ushort PosY, ushort Scale, ushort Rotation)
+public readonly record struct MixerInputs(byte Opacity, byte Volume, ushort PosX, ushort PosY, ushort Scale, ushort Rotation, byte Blend = 0,
+    byte Saturation = MixerInputs.SaturationUnity)
 {
     public const ushort Center16 = 32768;
     public const ushort ScaleUnity = 16384;   // 100 %
     public const double ScaleMax = 4.0;       // 65536 / 16384
+    public const byte SaturationUnity = 128;  // 100 %
 
-    /// <summary>Values that leave the layer untouched: full opacity and volume, centred, 100 %, no rotation.</summary>
+    /// <summary>Values that leave the layer untouched: full opacity and volume, centred, 100 %, no rotation, normal blend, 100 % saturation.</summary>
     public static MixerInputs Neutral => new(255, 255, Center16, Center16, ScaleUnity, Center16);
+
+    public string BlendMode => BlendModes.FromDmx(Blend);
+
+    /// <summary>0 = greyscale, 1 = unchanged (DMX 128), up to ~2 = oversaturated (DMX 255).</summary>
+    public double SaturationValue => Saturation / (double)SaturationUnity;
 
     public double OpacityValue => Opacity / 255.0;
     public double VolumeValue => Volume / 255.0;

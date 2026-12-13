@@ -307,7 +307,7 @@ public sealed class BridgeEngine : IAsyncDisposable
                 var c = l.Controller;
                 return new LayerStatus(c.Config.Name, c.Config.Protocol, c.Config.Universe, c.Config.StartAddress,
                     c.Config.Target, l.HasSignal, sources[i], c.Bank, c.Slot, c.Transport, c.ForegroundClip, c.PlayState,
-                    c.Looping, c.FadeOutArmed, c.BackgroundClip, c.Unresolved, l.LastCommand, l.LastResult,
+                    c.Looping, c.FadeOutArmed, c.Held, c.BackgroundClip, c.Unresolved, l.LastCommand, l.LastResult,
                     l.LastCommandFailed, l.LastCommandAt);
             }).ToList();
         }

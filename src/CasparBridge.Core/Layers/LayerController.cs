@@ -23,6 +23,10 @@ public enum LayerPlayState { Empty, Playing, Paused }
 /// <item>Play once: like play, but without looping, and with a fade-out armed in Caspar
 /// (LOADBG EMPTY MIX n AUTO) so that it ends on the last frame. Leaving play once for play disarms it;
 /// the loop channel applies again.</item>
+/// <item>Opacity gate (only with <see cref="LayerConfig.ControlMixer"/>): while opacity is 0, play and play once hold
+/// the clip instead of running it, like a media server whose layer does not advance at zero intensity.
+/// Playing → PAUSE; new clip → LOAD (first frame); opacity above 0 → RESUME. The gate is debounced together
+/// with bank, slot and transport, so "new clip + dimmer up" in one cue starts the new clip only.</item>
 /// <item>MIXER values are exposed as <see cref="Mixer"/>; the engine sends changes (latest value wins).</item>
 /// </list>
 /// The controller tracks the layer state it believes Caspar has; it does not read it back.
@@ -30,7 +34,7 @@ public enum LayerPlayState { Empty, Playing, Paused }
 /// </summary>
 public sealed class LayerController
 {
-    private readonly record struct Inputs(byte Bank, byte Slot, Transport Transport);
+    private readonly record struct Inputs(byte Bank, byte Slot, Transport Transport, bool Gate);
 
     private enum Foreground { Empty, Playing, Paused }
 
@@ -47,6 +51,7 @@ public sealed class LayerController
     private int? _bank;
     private int? _slot;
     private Transport _transport = Transport.NoChange;
+    private bool _gate = true;
     private bool _loop;
     private TimeSpan _fade;
 
@@ -79,6 +84,9 @@ public sealed class LayerController
     public LayerPlayState PlayState => (LayerPlayState)_fg;
     public bool Looping => _fgLoop;
     public bool FadeOutArmed => _armed;
+
+    /// <summary>Transport asks for playback, but opacity is 0: the clip is held.</summary>
+    public bool Held => IsPlayTransport && !_gate;
     public string? BackgroundClip => _bg?.Name;
 
     /// <param name="universe">Merged universe data, slot 1 at index 0.</param>
@@ -92,7 +100,9 @@ public sealed class LayerController
             PosX: Word(fixture, ChannelMap.PosX),
             PosY: Word(fixture, ChannelMap.PosY),
             Scale: Word(fixture, ChannelMap.Scale),
-            Rotation: Word(fixture, ChannelMap.Rotation));
+            Rotation: Word(fixture, ChannelMap.Rotation),
+            Blend: fixture[ChannelMap.BlendMode],
+            Saturation: fixture[ChannelMap.Saturation]);
 
         _fade = TimeSpan.FromSeconds(fixture[ChannelMap.FadeTime] * ChannelMap.FadeSecondsPerStep);
 
@@ -105,7 +115,8 @@ public sealed class LayerController
         }
 
         var inputs = new Inputs(fixture[ChannelMap.Bank], fixture[ChannelMap.Slot],
-            TransportChannel.FromDmx(fixture[ChannelMap.Transport]));
+            TransportChannel.FromDmx(fixture[ChannelMap.Transport]),
+            Gate: !Config.ControlMixer || fixture[ChannelMap.Opacity] > 0);
         if (inputs != _candidate)
         {
             _candidate = inputs;
@@ -147,6 +158,7 @@ public sealed class LayerController
         _candidate = _applied = default;
         _bank = _slot = null;
         _transport = Transport.NoChange;
+        _gate = true;
         _fgClip = null;
         _fg = Foreground.Empty;
         _fgLoop = _armed = false;
@@ -180,6 +192,9 @@ public sealed class LayerController
         var transportChanged = transport != _transport;
         _transport = transport;
 
+        var gateChanged = inputs.Gate != _gate;
+        _gate = inputs.Gate;
+
         if (transportChanged)
         {
             switch (transport)
@@ -204,13 +219,18 @@ public sealed class LayerController
 
         var played = selectionChanged && LoadSelection(actions);
 
-        if (transportChanged && transport is Transport.Play or Transport.PlayOnce && !played)
-            StartPlayback(actions);
+        if ((transportChanged || gateChanged) && IsPlayTransport && !played)
+        {
+            if (_gate)
+                StartPlayback(actions);
+            else
+                HoldPlayback(actions);
+        }
 
         return actions;
     }
 
-    /// <summary>Acts on the current bank/slot. Returns true when it issued a PLAY.</summary>
+    /// <summary>Acts on the current bank/slot. Returns true when it issued a PLAY, or held the clip for one.</summary>
     private bool LoadSelection(List<LayerAction> actions)
     {
         Unresolved = null;
@@ -219,6 +239,10 @@ public sealed class LayerController
 
         switch (_transport)
         {
+            case Transport.Play or Transport.PlayOnce when !_gate:
+                CueClip(clip, actions);
+                SyncFadeOut(actions);
+                return true;
             case Transport.Play or Transport.PlayOnce:
                 actions.Add(new PlayClip(clip, ClipLoop, _fade));
                 SetForeground(clip.Name, Foreground.Playing, ClipLoop);
@@ -227,14 +251,7 @@ public sealed class LayerController
                 SyncFadeOut(actions);
                 return true;
             case Transport.Pause:
-                if (_armed)
-                {
-                    actions.Add(new DisarmFadeOut());
-                    _armed = false;
-                }
-                actions.Add(new LoadClip(clip, _loop));
-                SetForeground(clip.Name, Foreground.Paused, _loop);
-                _bg = null;
+                CueClip(clip, actions);
                 return false;
             default:
                 actions.Add(new LoadBackground(clip, _loop, _fade));
@@ -273,6 +290,36 @@ public sealed class LayerController
         _armed = false;
         SyncFadeOut(actions);
     }
+
+    /// <summary>LOAD: the clip waits on its first frame in the foreground.</summary>
+    private void CueClip(MediaClip clip, List<LayerAction> actions)
+    {
+        if (_armed)
+        {
+            actions.Add(new DisarmFadeOut());
+            _armed = false;
+        }
+        actions.Add(new LoadClip(clip, ClipLoop));
+        SetForeground(clip.Name, Foreground.Paused, ClipLoop);
+        _bg = null;
+    }
+
+    /// <summary>Play or play once with opacity 0: freeze a playing clip, or cue the selected one.</summary>
+    private void HoldPlayback(List<LayerAction> actions)
+    {
+        if (_fg == Foreground.Playing)
+        {
+            actions.Add(new Pause());
+            _fg = Foreground.Paused;
+        }
+        else if (_fg == Foreground.Empty && ResolveSelection(actions) is { } clip)
+        {
+            CueClip(clip, actions);
+        }
+        SyncFadeOut(actions);
+    }
+
+    private bool IsPlayTransport => _transport is Transport.Play or Transport.PlayOnce;
 
     /// <summary>Loop setting for a clip started now: play once never loops.</summary>
     private bool ClipLoop => _transport != Transport.PlayOnce && _loop;

@@ -22,6 +22,10 @@ public static class MixerCommands
             yield return $"MIXER {target} FILL {F(desired.FillX)} {F(desired.FillY)} {F(desired.ScaleValue)} {F(desired.ScaleValue)}";
         if (sent?.Rotation != desired.Rotation)
             yield return $"MIXER {target} ROTATION {F(desired.RotationDegrees)}";
+        if (sent?.Saturation != desired.Saturation)
+            yield return $"MIXER {target} SATURATION {F(desired.SaturationValue)}";
+        if (sent?.BlendMode != desired.BlendMode)
+            yield return $"MIXER {target} BLEND {desired.BlendMode}";
     }
 
     private static string F(double value) => value.ToString("0.######", CultureInfo.InvariantCulture);

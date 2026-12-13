@@ -17,6 +17,8 @@ public class MixerCommandsTests
                 "MIXER 1-10 VOLUME 1",
                 "MIXER 1-10 FILL 0.5 0.5 1 1",
                 "MIXER 1-10 ROTATION 0",
+                "MIXER 1-10 SATURATION 1",
+                "MIXER 1-10 BLEND normal",
             ],
             commands);
     }
@@ -32,6 +34,39 @@ public class MixerCommandsTests
 
         var c = a with { Scale = 32768 };
         Assert.Equal(["MIXER 1-10 FILL 0.5 0.5 2 2"], MixerCommands.Diff(a, c, "1-10"));
+    }
+
+    [Theory]
+    [InlineData(0, "0")]
+    [InlineData(64, "0.5")]
+    [InlineData(128, "1")]
+    [InlineData(192, "1.5")]
+    [InlineData(255, "1.992188")]
+    public void Saturation_128_is_unchanged(byte value, string expected) =>
+        Assert.Equal([$"MIXER 1-10 SATURATION {expected}"],
+            MixerCommands.Diff(MixerInputs.Neutral with { Saturation = (byte)(value == 128 ? 0 : 128) }, MixerInputs.Neutral with { Saturation = value }, "1-10"));
+
+    [Theory]
+    [InlineData(0, "normal")]
+    [InlineData(7, "normal")]
+    [InlineData(8, "lighten")]
+    [InlineData(24, "multiply")]
+    [InlineData(40, "add")]
+    [InlineData(80, "screen")]
+    [InlineData(88, "overlay")]
+    [InlineData(224, "luminosity")]
+    [InlineData(231, "luminosity")]
+    [InlineData(232, "normal")]
+    [InlineData(255, "normal")]
+    public void Blend_mode_ranges(byte value, string expected) => Assert.Equal(expected, BlendModes.FromDmx(value));
+
+    [Fact]
+    public void Blend_is_sent_only_when_the_mode_changes()
+    {
+        var a = MixerInputs.Neutral;
+        Assert.Empty(MixerCommands.Diff(a, a with { Blend = 7 }, "1-10"));          // still normal
+        Assert.Equal(["MIXER 1-10 BLEND screen"], MixerCommands.Diff(a, a with { Blend = 85 }, "1-10"));
+        Assert.Equal(["MIXER 1-10 BLEND normal"], MixerCommands.Diff(a with { Blend = 85 }, a with { Blend = 250 }, "1-10"));
     }
 
     [Fact]

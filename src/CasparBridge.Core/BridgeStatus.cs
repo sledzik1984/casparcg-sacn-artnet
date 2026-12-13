@@ -25,6 +25,7 @@ public sealed record LayerStatus(
     LayerPlayState PlayState,
     bool Looping,
     bool FadeOutArmed,
+    bool Held,
     string? BackgroundClip,
     (int Bank, int Slot)? Unresolved,
     string? LastCommand,

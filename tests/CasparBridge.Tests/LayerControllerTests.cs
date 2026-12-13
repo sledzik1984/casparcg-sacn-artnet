@@ -43,9 +43,10 @@ public class LayerControllerTests
         MediaIndex.Build(names.Select(n => new MediaFile(n, "MOVIE", 1, null, 1, "1/25")));
 
     /// <summary>Sets the fixture's channels and lets the debounce time pass. Returns AMCP commands.</summary>
-    private List<string> Set(byte bank, byte slot, byte transport, byte loop = 0, byte fade = 0)
+    private List<string> Set(byte bank, byte slot, byte transport, byte loop = 0, byte fade = 0, byte opacity = 255)
     {
-        var dmx = new byte[512];
+        var dmx = Frame();
+        dmx[9 + ChannelMap.Opacity] = opacity;
         dmx[9] = bank;
         dmx[10] = slot;
         dmx[11] = transport;
@@ -58,13 +59,21 @@ public class LayerControllerTests
         return Render(actions);
     }
 
+    /// <summary>Empty universe with the fixture at full opacity (opacity 0 holds playback).</summary>
+    private static byte[] Frame()
+    {
+        var dmx = new byte[512];
+        dmx[9 + ChannelMap.Opacity] = 255;
+        return dmx;
+    }
+
     private List<string> Render(IEnumerable<LayerAction> actions) =>
         actions.Select(a => a.ToAmcp(Target) ?? a.ToString()).ToList();
 
     [Fact]
     public void Debounce_ignores_intermediate_values()
     {
-        var dmx = new byte[512];
+        var dmx = Frame();
         dmx[11] = Play;
         dmx[9] = 1;
         dmx[10] = 1;
@@ -208,8 +217,8 @@ public class LayerControllerTests
     public void Signal_loss_clear_clears_and_retriggers_on_return()
     {
         var c = new LayerController(new LayerConfig { OnSignalLoss = SignalLossBehavior.Clear, DebounceMs = 0 }, () => _index);
-        var dmx = new byte[512];
-        dmx[0] = 1; dmx[1] = 1; dmx[2] = Play;
+        var dmx = Frame();
+        dmx[0] = 1; dmx[1] = 1; dmx[2] = Play; dmx[3] = 255;
         Assert.Single(c.OnDmx(dmx, 0));
 
         Assert.Equal(["CLEAR 1-10"], c.OnSignalLost().Select(a => a.ToAmcp(Target)).ToList());
@@ -250,7 +259,7 @@ public class LayerControllerTests
     public void Loop_change_on_loaded_clip_sends_call_loop_immediately()
     {
         Set(1, 1, Play);
-        var dmx = new byte[512];
+        var dmx = Frame();
         dmx[9] = 1; dmx[10] = 1; dmx[11] = Play;
         dmx[9 + ChannelMap.Loop] = 255;
         Assert.Equal(["CALL 1-10 LOOP 1"], Render(_c.OnDmx(dmx, _now))); // no debounce
@@ -267,7 +276,7 @@ public class LayerControllerTests
     [Fact]
     public void Mixer_inputs_are_read_as_16_bit()
     {
-        var dmx = new byte[512];
+        var dmx = Frame();
         var o = 9; // start address 10
         dmx[o + ChannelMap.Opacity] = 255;
         dmx[o + ChannelMap.Volume] = 51;
@@ -275,10 +284,14 @@ public class LayerControllerTests
         dmx[o + ChannelMap.PosY] = 0x80; dmx[o + ChannelMap.PosY + 1] = 0x00;          // 32768
         dmx[o + ChannelMap.Scale] = 0x40; dmx[o + ChannelMap.Scale + 1] = 0x00;        // 16384
         dmx[o + ChannelMap.Rotation] = 0xFF; dmx[o + ChannelMap.Rotation + 1] = 0xFF;  // 65535
+        dmx[o + ChannelMap.Saturation] = 64;
+        dmx[o + ChannelMap.BlendMode] = 80;
         _c.OnDmx(dmx, 0);
 
         var m = _c.Mixer!.Value;
-        Assert.Equal(new MixerInputs(255, 51, 49152, 32768, 16384, 65535), m);
+        Assert.Equal(new MixerInputs(255, 51, 49152, 32768, 16384, 65535, Blend: 80, Saturation: 64), m);
+        Assert.Equal(0.5, m.SaturationValue, 6);
+        Assert.Equal("screen", m.BlendMode);
         Assert.Equal(0.2, m.VolumeValue, 6);
         Assert.Equal(0.5, m.OffsetX, 3);
         Assert.Equal(1.0, m.FillX, 3);
@@ -291,8 +304,8 @@ public class LayerControllerTests
     public void Fixture_at_end_of_universe_reads_missing_slots_as_zero()
     {
         var c = new LayerController(new LayerConfig { StartAddress = 500, DebounceMs = 0 }, () => _index);
-        var dmx = new byte[512];
-        dmx[499] = 1; dmx[500] = 1; dmx[501] = Play;
+        var dmx = Frame();
+        dmx[499] = 1; dmx[500] = 1; dmx[501] = Play; dmx[502] = 255;
         Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\""], c.OnDmx(dmx, 0).Select(a => a.ToAmcp(Target)).ToList());
     }
 
@@ -367,5 +380,103 @@ public class LayerControllerTests
     {
         Assert.Equal(["STOP 1-10", "LOADBG 1-10 \"001_A/001_ONE\""], Set(1, 1, Stop));
         Assert.Equal(["PLAY 1-10", "LOADBG 1-10 EMPTY AUTO"], Set(1, 1, Once));
+    }
+
+    // Opacity gate: opacity 0 holds play / play once.
+
+    [Fact]
+    public void Zero_opacity_cues_new_clip_and_opacity_up_starts_it()
+    {
+        Assert.Equal(["LOAD 1-10 \"001_A/001_ONE\""], Set(1, 1, Play, opacity: 0));
+        Assert.True(_c.Held);
+        Assert.Equal(LayerPlayState.Paused, _c.PlayState);
+
+        Assert.Equal(["RESUME 1-10"], Set(1, 1, Play, opacity: 1));
+        Assert.False(_c.Held);
+        Assert.Equal(LayerPlayState.Playing, _c.PlayState);
+    }
+
+    [Fact]
+    public void Opacity_to_zero_pauses_and_back_up_resumes()
+    {
+        Set(1, 1, Play);
+        Assert.Equal(["PAUSE 1-10"], Set(1, 1, Play, opacity: 0));
+        Assert.Empty(Set(1, 1, Play, opacity: 0));
+        Assert.Equal(["RESUME 1-10"], Set(1, 1, Play, opacity: 128));
+        Assert.Empty(Set(1, 1, Play, opacity: 255));    // only the 0 edge matters
+    }
+
+    [Fact]
+    public void Opacity_gate_ignored_outside_play()
+    {
+        Set(1, 1, Pause);
+        Assert.Empty(Set(1, 1, Pause, opacity: 0));
+        Assert.Empty(Set(1, 1, Pause, opacity: 255));
+        Set(1, 1, Stop);
+        Assert.Empty(Set(1, 1, Stop, opacity: 0));
+        Assert.False(_c.Held);
+    }
+
+    [Fact]
+    public void Stop_to_play_at_zero_opacity_cues_the_clip()
+    {
+        Set(1, 1, Stop);
+        Assert.Equal(["LOAD 1-10 \"001_A/001_ONE\""], Set(1, 1, Play, opacity: 0));
+        Assert.Equal(["RESUME 1-10"], Set(1, 1, Play));
+    }
+
+    [Fact]
+    public void Slot_change_at_zero_opacity_cues_the_new_clip()
+    {
+        Set(1, 1, Play);
+        Set(1, 1, Play, opacity: 0);
+        Assert.Equal(["LOAD 1-10 \"001_A/002_TWO\""], Set(1, 2, Play, opacity: 0));
+        Assert.Equal(["RESUME 1-10"], Set(1, 2, Play));
+    }
+
+    [Fact]
+    public void New_clip_and_opacity_up_in_one_cue_plays_only_the_new_clip()
+    {
+        Set(1, 1, Play);
+        Set(1, 1, Play, opacity: 0);
+        Assert.Equal(["PLAY 1-10 \"001_A/002_TWO\""], Set(1, 2, Play));
+    }
+
+    [Fact]
+    public void Opacity_gate_is_debounced_with_the_selection()
+    {
+        Set(1, 1, Play);
+        var dmx = Frame();
+        dmx[9] = 1; dmx[10] = 1; dmx[11] = Play; dmx[9 + ChannelMap.Opacity] = 0;
+        Assert.Empty(_c.OnDmx(dmx, _now));
+        dmx[9 + ChannelMap.Opacity] = 255;           // dimmer bounces back within the debounce time
+        Assert.Empty(_c.OnDmx(dmx, _now + 50));
+        Assert.Empty(_c.Tick(_now + 500));
+    }
+
+    [Fact]
+    public void Play_once_at_zero_opacity_cues_without_loop_and_arms_fade_out()
+    {
+        Assert.Equal(["LOAD 1-10 \"001_A/001_ONE\"", "LOADBG 1-10 EMPTY MIX 50 AUTO"], Set(1, 1, Once, loop: 255, fade: 10, opacity: 0));
+        Assert.Equal(["RESUME 1-10"], Set(1, 1, Once, loop: 255, fade: 10));
+    }
+
+    [Fact]
+    public void Play_once_paused_by_opacity_keeps_the_armed_fade_out()
+    {
+        Set(1, 1, Once);
+        Assert.Equal(["PAUSE 1-10"], Set(1, 1, Once, opacity: 0));
+        Assert.True(_c.FadeOutArmed);
+        Assert.Equal(["RESUME 1-10"], Set(1, 1, Once));
+    }
+
+    [Fact]
+    public void Opacity_gate_off_without_mixer_control()
+    {
+        var c = new LayerController(new LayerConfig { StartAddress = 1, DebounceMs = 0, ControlMixer = false }, () => _index);
+        var dmx = new byte[512];
+        dmx[0] = 1; dmx[1] = 1; dmx[2] = Play;    // opacity 0
+        Assert.Equal(["PLAY 1-10 \"001_A/001_ONE\""], c.OnDmx(dmx, 0).Select(a => a.ToAmcp(Target)).ToList());
+        Assert.False(c.Held);
     }
 }
