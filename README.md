@@ -72,10 +72,10 @@ Desk (sACN / Art-Net)
 | 14–15 | Rotation (16 bit) | ±180°, 32768 = 0° |
 | 16 | Saturation | 0 = greyscale · 128 = 100 % · 255 ≈ 200 % (oversaturated) |
 | 17 | Blend mode | steps of 8, see below · 232–255 reserved (normal) |
-| 18–19 | Crop left (16 bit) | reserved |
-| 20–21 | Crop top (16 bit) | reserved |
-| 22–23 | Crop right (16 bit) | reserved |
-| 24–25 | Crop bottom (16 bit) | reserved |
+| 18–19 | Crop left (16 bit) | part cut away from the left: 0 = none, 65535 = all |
+| 20–21 | Crop top (16 bit) | same, from the top |
+| 22–23 | Crop right (16 bit) | same, from the right |
+| 24–25 | Crop bottom (16 bit) | same, from the bottom |
 
 **Blend mode** (channel 17, `MIXER ch-l BLEND`, Caspar's order; the mode is sent only when it changes):
 
@@ -97,7 +97,7 @@ Desk (sACN / Art-Net)
 | 208–215 | `saturation` | 216–223 | `color` |
 | 224–231 | `luminosity` | 232–255 | reserved (`normal`) |
 
-16-bit channels are coarse, fine. Reserved channels are part of the footprint already, so desk patches stay valid when the features arrive.
+16-bit channels are coarse, fine. Reserved values (transport 210–255, blend 232–255) keep room for later features without changing the 25-channel footprint.
 
 **Recommended desk defaults:** Opacity 255, Volume 255, Pos X/Y 32768, Scale 16384, Rotation 32768, Saturation 128. With everything at 0 the layer is transparent, scaled to 0, moved off screen and greyscale. A layer can opt out of MIXER control with `controlMixer: false`.
 
@@ -133,7 +133,7 @@ One fixture = one layer (Caspar channel + layer number). The number of fixtures 
   - the Layers tab shows such a layer as "Held · opacity 0".
 - **Loop:** applied when a clip is loaded; changing it on a loaded clip sends `CALL ch-l LOOP 0|1`.
 - **Fade time:** used as a `MIX` transition when a clip is played. Converted to frames using the channel's frame rate, read with `INFO` on connect (`fallbackFps` if unknown).
-- **MIXER:** opacity, volume, position + scale (`FILL`, around anchor 0.5 0.5), rotation, saturation and blend mode are sent only when they change. While a MIXER update waits in the queue, newer DMX values replace it (latest wins). After every (re)connect the full MIXER state is sent again.
+- **MIXER:** opacity, volume, position + scale (`FILL`, around anchor 0.5 0.5), rotation, crop, saturation and blend mode are sent only when they change. Crop is sent as `MIXER ch-l CROP left top right bottom` (edges, 0 0 1 1 = no crop); crops that overlap collapse to an empty area. While a MIXER update waits in the queue, newer DMX values replace it (latest wins). After every (re)connect the full MIXER state is sent again.
 - **sACN:** multicast and unicast. The highest-priority source wins; several sources with the same priority are merged HTP. Preview packets, out-of-order packets and start codes other than 0 are ignored. Source timeout is configurable (default 2.5 s); "stream terminated" removes a source at once.
 - **Art-Net:** ArtDmx, broadcast and unicast, port 6454. Universe = 15-bit port-address (Net·256 + Sub-Net·16 + Universe). Sources (by IP) are merged HTP. Source timeout default 10 s, because Art-Net repeats unchanged data only every ~4 s.
 - **DMX signal loss:** per layer `onSignalLoss`: `Hold` (keep the state) or `Clear` (`CLEAR` the layer).
@@ -244,7 +244,6 @@ Example `config.json`:
 
 Later:
 
-- Crop (`MIXER CROP`), channels 18–25.
 - AMCP client: frame multi-line `201` responses (`INFO <channel>-<layer>` returns XML), currently not used by the bridge.
 - Art-Net discovery (ArtPollReply), for desks that send only to discovered nodes.
 - sACN per-address priority (start code 0xDD).

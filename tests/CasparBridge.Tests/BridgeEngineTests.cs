@@ -239,7 +239,7 @@ public sealed class BridgeEngineTests : IAsyncLifetime
         _artNet.Send(2, 1, 1, 1, 20, 255, 128);
 
         var commands = new List<string>();
-        for (var i = 0; i < 8; i++)
+        for (var i = 0; i < 9; i++)
             commands.Add(await _caspar.NextCommandAsync());
 
         Assert.Contains("PLAY 2-5 \"001_TEST/001_FIRST\"", commands);
@@ -249,6 +249,7 @@ public sealed class BridgeEngineTests : IAsyncLifetime
         Assert.Contains("MIXER 2-5 ROTATION -180", commands);
         Assert.Contains("MIXER 2-5 BLEND normal", commands);
         Assert.Contains("MIXER 2-5 SATURATION 0", commands);
+        Assert.Contains("MIXER 2-5 CROP 0 0 1 1", commands);
         Assert.DoesNotContain(commands, c => c.Contains(" 1-10") || c.Contains(" 1-20"));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _caspar.NextCommandAsync(300));
     }
@@ -260,8 +261,8 @@ public sealed class BridgeEngineTests : IAsyncLifetime
         data[3] = 255; data[4] = 255;
         data[7] = 0x80; data[9] = 0x80; data[11] = 0x40; data[13] = 0x80; // neutral
         _artNet.Send(2, 1, data);
-        for (var i = 0; i < 7; i++)
-            await _caspar.NextCommandAsync(); // ANCHOR, OPACITY, VOLUME, FILL, ROTATION, SATURATION, BLEND
+        for (var i = 0; i < 8; i++)
+            await _caspar.NextCommandAsync(); // ANCHOR, OPACITY, VOLUME, FILL, ROTATION, CROP, SATURATION, BLEND
 
         data[3] = 0;
         _artNet.Send(2, 1, data);

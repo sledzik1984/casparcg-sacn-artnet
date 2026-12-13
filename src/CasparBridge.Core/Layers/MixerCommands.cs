@@ -22,6 +22,11 @@ public static class MixerCommands
             yield return $"MIXER {target} FILL {F(desired.FillX)} {F(desired.FillY)} {F(desired.ScaleValue)} {F(desired.ScaleValue)}";
         if (sent?.Rotation != desired.Rotation)
             yield return $"MIXER {target} ROTATION {F(desired.RotationDegrees)}";
+        if (sent is not { } s || !s.CropEquals(desired))
+        {
+            var c = desired.CropEdges;
+            yield return $"MIXER {target} CROP {F(c.Left)} {F(c.Top)} {F(c.Right)} {F(c.Bottom)}";
+        }
         if (sent?.Saturation != desired.Saturation)
             yield return $"MIXER {target} SATURATION {F(desired.SaturationValue)}";
         if (sent?.BlendMode != desired.BlendMode)

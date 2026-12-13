@@ -22,6 +22,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Artwork for the window and tray icons; the status dot is drawn on top at run time. -->
+    <EmbeddedResource Include="Assets\app.png" LogicalName="CasparBridge.App.Assets.app.png" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Serilog" Version="4.4.2" />
     <PackageReference Include="Serilog.Extensions.Logging" Version="8.0.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />

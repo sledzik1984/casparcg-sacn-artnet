@@ -286,10 +286,12 @@ public class LayerControllerTests
         dmx[o + ChannelMap.Rotation] = 0xFF; dmx[o + ChannelMap.Rotation + 1] = 0xFF;  // 65535
         dmx[o + ChannelMap.Saturation] = 64;
         dmx[o + ChannelMap.BlendMode] = 80;
+        dmx[o + ChannelMap.CropLeft] = 0x40;                                            // 16384
+        dmx[o + ChannelMap.CropBottom] = 0x80; dmx[o + ChannelMap.CropBottom + 1] = 0x01; // 32769
         _c.OnDmx(dmx, 0);
 
         var m = _c.Mixer!.Value;
-        Assert.Equal(new MixerInputs(255, 51, 49152, 32768, 16384, 65535, Blend: 80, Saturation: 64), m);
+        Assert.Equal(new MixerInputs(255, 51, 49152, 32768, 16384, 65535, Blend: 80, Saturation: 64, CropLeft: 16384, CropBottom: 32769), m);
         Assert.Equal(0.5, m.SaturationValue, 6);
         Assert.Equal("screen", m.BlendMode);
         Assert.Equal(0.2, m.VolumeValue, 6);

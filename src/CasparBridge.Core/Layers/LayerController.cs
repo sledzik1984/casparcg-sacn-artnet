@@ -102,7 +102,11 @@ public sealed class LayerController
             Scale: Word(fixture, ChannelMap.Scale),
             Rotation: Word(fixture, ChannelMap.Rotation),
             Blend: fixture[ChannelMap.BlendMode],
-            Saturation: fixture[ChannelMap.Saturation]);
+            Saturation: fixture[ChannelMap.Saturation],
+            CropLeft: Word(fixture, ChannelMap.CropLeft),
+            CropTop: Word(fixture, ChannelMap.CropTop),
+            CropRight: Word(fixture, ChannelMap.CropRight),
+            CropBottom: Word(fixture, ChannelMap.CropBottom));
 
         _fade = TimeSpan.FromSeconds(fixture[ChannelMap.FadeTime] * ChannelMap.FadeSecondsPerStep);
 

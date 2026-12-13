@@ -17,6 +17,7 @@ public class MixerCommandsTests
                 "MIXER 1-10 VOLUME 1",
                 "MIXER 1-10 FILL 0.5 0.5 1 1",
                 "MIXER 1-10 ROTATION 0",
+                "MIXER 1-10 CROP 0 0 1 1",
                 "MIXER 1-10 SATURATION 1",
                 "MIXER 1-10 BLEND normal",
             ],
@@ -34,6 +35,25 @@ public class MixerCommandsTests
 
         var c = a with { Scale = 32768 };
         Assert.Equal(["MIXER 1-10 FILL 0.5 0.5 2 2"], MixerCommands.Diff(a, c, "1-10"));
+    }
+
+    [Fact]
+    public void Crop_channels_cut_from_their_own_side()
+    {
+        var a = MixerInputs.Neutral;
+        // Full scale is 65535, so 16384 is 0.250004 and 32768 is 0.500008.
+        Assert.Equal(["MIXER 1-10 CROP 0.250004 0 1 1"], MixerCommands.Diff(a, a with { CropLeft = 16384 }, "1-10"));
+        Assert.Equal(["MIXER 1-10 CROP 0 0 0.749996 1"], MixerCommands.Diff(a, a with { CropRight = 16384 }, "1-10"));
+        Assert.Equal(["MIXER 1-10 CROP 0 0.500008 1 0.500008"], MixerCommands.Diff(a, a with { CropTop = 32768, CropBottom = 32767 }, "1-10"));
+        Assert.Equal(["MIXER 1-10 CROP 0 0 0 1"], MixerCommands.Diff(a, a with { CropRight = 65535 }, "1-10"));
+    }
+
+    [Fact]
+    public void Overlapping_crop_collapses_instead_of_inverting()
+    {
+        var c = (MixerInputs.Neutral with { CropLeft = 49151, CropRight = 49151 }).CropEdges;
+        Assert.Equal(0.75, c.Left, 4);
+        Assert.Equal(c.Left, c.Right);
     }
 
     [Theory]

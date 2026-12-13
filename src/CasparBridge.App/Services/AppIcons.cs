@@ -8,10 +8,12 @@ using CasparBridge.App.ViewModels;
 
 namespace CasparBridge.App.Services;
 
-/// <summary>Draws the application icon at run time: a dark tile with a status-coloured play triangle.</summary>
+/// <summary>Window and tray icons: the application artwork with a status-coloured dot in the lower left corner.</summary>
 public static class AppIcons
 {
     private static readonly Dictionary<(Health, int), Icon> Cache = [];
+    private static readonly Lazy<Bitmap> Artwork = new(() =>
+        new Bitmap(typeof(AppIcons).Assembly.GetManifestResourceStream("CasparBridge.App.Assets.app.png")!));
 
     public static Icon Get(Health health, int size = 32)
     {
@@ -25,7 +27,7 @@ public static class AppIcons
 
     private static Icon Draw(Health health, int size)
     {
-        var accent = health switch
+        var status = health switch
         {
             Health.Ok => Color.FromArgb(0x5F, 0xB8, 0x65),
             Health.Warning => Color.FromArgb(0xE0, 0xA3, 0x36),
@@ -37,17 +39,18 @@ public static class AppIcons
         using (var g = Graphics.FromImage(bitmap))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.Clear(Color.Transparent);
+            g.DrawImage(Artwork.Value, new Rectangle(0, 0, size, size));
 
-            float s = size;
-            using var tile = RoundedRect(new RectangleF(0.5f, 0.5f, s - 1, s - 1), s * 0.2f);
-            using var tileBrush = new SolidBrush(Color.FromArgb(0x2B, 0x2D, 0x30));
-            using var tilePen = new Pen(accent, Math.Max(1f, s / 16f));
-            g.FillPath(tileBrush, tile);
-            g.DrawPath(tilePen, tile);
-
-            using var playBrush = new SolidBrush(accent);
-            g.FillPolygon(playBrush, [new PointF(s * 0.36f, s * 0.26f), new PointF(s * 0.36f, s * 0.74f), new PointF(s * 0.76f, s * 0.5f)]);
+            // Large enough to read at 16 px; white ring keeps it visible on dark and light taskbars.
+            float d = size * 0.42f, ring = Math.Max(1f, size / 16f);
+            var dot = new RectangleF(ring / 2, size - d - ring / 2, d, d);
+            using var fill = new SolidBrush(status);
+            using var pen = new Pen(Color.White, ring);
+            g.FillEllipse(fill, dot);
+            g.DrawEllipse(pen, dot);
         }
 
         var handle = bitmap.GetHicon();
@@ -62,19 +65,6 @@ public static class AppIcons
             DestroyIcon(handle);
         }
     }
-
-    private static GraphicsPath RoundedRect(RectangleF r, float radius)
-    {
-        var d = radius * 2;
-        var path = new GraphicsPath();
-        path.AddArc(r.X, r.Y, d, d, 180, 90);
-        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
-    }
-
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr handle);
