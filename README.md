@@ -103,6 +103,27 @@ Desk (sACN / Art-Net)
 
 One fixture = one layer (Caspar channel + layer number). The number of fixtures is configurable; each has its own protocol, universe and start address.
 
+### GDTF fixture (grandMA3 and other desks)
+
+`CasparCG_DMX_Bridge@Layer.gdtf` describes one layer (mode `25ch`). It is attached to every [release](https://github.com/sledzik1984/casparcg-sacn-artnet/releases), saved from the application (Settings → Export GDTF…) or written with `CasparBridge.Cli gdtf`. It is generated from the same code as the bridge, so ranges always match.
+
+| Ch | GDTF attribute | Notes |
+|----|----------------|-------|
+| 1 / 2 | `MediaFolder1` / `MediaContent1` | named sets "Bank 001" … "Bank 254", "Slot 001" …, snap |
+| 3 | `Playmode` | sets No change, Play, Pause, Stop, Clear, Play once, Reserved; snap |
+| 4 | `Dimmer` | opacity; reacts to the grand master; highlight 255 |
+| 5 | `VideoSoundVolume1` | default 255 |
+| 6 | `Control1` (Loop) | sets Off / On; snap |
+| 7 | `Control2` (Fade time) | 0–25.5 s |
+| 8–11 | `XYZ_X`, `XYZ_Y` | default centre |
+| 12–13 | `Scale_XYZ` | default 100 % |
+| 14–15 | `Rot_Z` | default 0° |
+| 16 | `VideoSaturation` | default 128 (100 %) |
+| 17 | `VideoBlendMode` | one named set per Caspar blend mode; snap |
+| 18–25 | `Blade1A` … `Blade4A` | crop left, top, right, bottom |
+
+Defaults are the neutral values above, so a freshly patched fixture shows the clip as it is once the dimmer is up. Bank, slot, transport, loop and blend snap (no fading through intermediate values). GDTF DataVersion 1.1; the fixture type ID stays the same across versions.
+
 ## Behaviour
 
 - **Debounce:** bank, slot and transport zone must be stable together for N ms (`debounceMs`, default 100), so intermediate values do not fire the wrong clip.
@@ -148,7 +169,7 @@ One fixture = one layer (Caspar channel + layer number). The number of fixtures 
 
 ## Installation
 
-Download `CasparBridge-<version>-x64.msi` from [Releases](https://github.com/sledzik1984/casparcg-sacn-artnet/releases) and run it.
+Download `CasparBridge-<version>-x64.msi` (and the `.gdtf` fixture for the desk) from [Releases](https://github.com/sledzik1984/casparcg-sacn-artnet/releases) and run it.
 
 - Installs to `Program Files\CasparCG DMX Bridge` (per machine, needs administrator rights) with a Start menu shortcut.
 - Self-contained: no .NET installation needed. Windows 10/11 x64.
@@ -190,6 +211,7 @@ dotnet run --project src/CasparBridge.App -- --config my.json # another config f
 dotnet run --project src/CasparBridge.Cli                     # bridge; config: %AppData%\CasparBridge\config.json (created on first start)
 dotnet run --project src/CasparBridge.Cli -- run --config my.json [--verbose]
 dotnet run --project src/CasparBridge.Cli -- send --universe 1 --values 1,2,20                   # test sender: bank 1, slot 2, play
+dotnet run --project src/CasparBridge.Cli -- gdtf [--out file.gdtf]                              # GDTF fixture of one layer
 dotnet run --project src/CasparBridge.Cli -- send --protocol artnet --universe 0 --values 1,1,20,255,255,0,10,w32768,w32768,w16384,w32768
 ```
 
@@ -239,7 +261,7 @@ Example `config.json`:
 3. ✅ MIXER parameters (opacity, volume, position, scale, rotation; 16-bit), loop, fade time, Art-Net, play once with fade-out.
 4. ✅ Several layers / Caspar channels, WPF application (status, media index, configuration, tray icon).
 5. Automatic index refresh (polling + watcher).
-6. GDTF profile export (grandMA3), if needed.
+6. ✅ GDTF fixture (grandMA3): generated, attached to releases, export from the app.
 7. ✅ Installer (MSI, WiX) / self-contained single-file publish, built by GitHub Actions.
 
 Later:
@@ -267,4 +289,4 @@ Later:
 
 - [ ] `PLAY` on a busy layer when the slot changes: cut vs fade (now: fade time channel, 0 = cut).
 - [ ] Number of channels and layers to control.
-- [ ] Target desk (grandMA3?) and whether a GDTF profile is needed.
+- [ ] GDTF import checked on a real grandMA3.

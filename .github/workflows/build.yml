@@ -1,7 +1,7 @@
 name: Build
 
-# Every push and pull request: tests, self-contained app, MSI (as a workflow artifact).
-# A tag v1.2.3 also publishes a GitHub release with CasparBridge-1.2.3-x64.msi.
+# Every push and pull request: tests, self-contained app, MSI and GDTF fixture (as a workflow artifact).
+# A tag v1.2.3 also publishes a GitHub release with CasparBridge-1.2.3-x64.msi and the .gdtf file.
 
 on:
   push:
@@ -53,10 +53,17 @@ jobs:
       - name: Build MSI
         run: dotnet build installer/CasparBridge.Installer.wixproj -c Release -p:Version=${{ env.MSI_VERSION }} -o artifacts/msi
 
+      - name: GDTF fixture
+        run: >
+          dotnet run --project src/CasparBridge.Cli -c Release -p:Version=${{ env.APP_VERSION }}
+          -- gdtf --out "artifacts/gdtf/CasparCG_DMX_Bridge@Layer.gdtf"
+
       - uses: actions/upload-artifact@v7
         with:
           name: CasparBridge-${{ env.MSI_VERSION }}-x64
-          path: artifacts/msi/*.msi
+          path: |
+            artifacts/msi/*.msi
+            artifacts/gdtf/*.gdtf
           if-no-files-found: error
 
   release:
@@ -77,5 +84,6 @@ jobs:
         run: |
           prerelease=""
           case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/*.msi --repo "$GITHUB_REPOSITORY" \
+          # The artifact keeps the msi/ and gdtf/ folders.
+          gh release create "$GITHUB_REF_NAME" $(find dist -name "*.msi" -o -name "*.gdtf") --repo "$GITHUB_REPOSITORY" \
             --title "CasparCG DMX Bridge ${GITHUB_REF_NAME#v}" --generate-notes $prerelease

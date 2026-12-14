@@ -24,6 +24,7 @@ try
     {
         "run" => await RunAsync(options),
         "send" => await SendAsync(options),
+        "gdtf" => ExportGdtf(options),
         _ => Usage(),
     };
 }
@@ -158,6 +159,14 @@ static Dictionary<string, string> ParseOptions(string[] args)
     return result;
 }
 
+static int ExportGdtf(Dictionary<string, string> options)
+{
+    var path = Path.GetFullPath(options.GetValueOrDefault("out") ?? CasparBridge.Core.Gdtf.GdtfExport.FileName);
+    CasparBridge.Core.Gdtf.GdtfExport.Save(path, CasparBridge.Core.Gdtf.GdtfExport.CurrentVersion);
+    Console.WriteLine($"GDTF written: {path}");
+    return 0;
+}
+
 static int Usage()
 {
     Console.WriteLine("""
@@ -165,6 +174,7 @@ static int Usage()
         CasparBridge.Cli send --values 1,2,20,255,255,0,0,w32768 [--protocol sacn|artnet] [--universe N] [--start 1]
                               [--priority 100] [--seconds 3] [--target <ip>] [--interface <ip>]
             values: bytes 0–255; wN = 16-bit value (two channels, coarse + fine)
+        CasparBridge.Cli gdtf [--out <file.gdtf>]    write the GDTF fixture type of one layer
         """);
     return 1;
 }

@@ -232,6 +232,8 @@
 
                             <DockPanel Margin="0,18,0,6">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Content="Export GDTF…" Command="{Binding ExportGdtfCommand}" Margin="0,0,16,0"
+                                            ToolTip="Fixture type of one layer (25 channels) for grandMA3 and other GDTF desks" />
                                     <Button Content="Add layer" Command="{Binding AddLayerCommand}" />
                                     <Button Content="Remove" Command="{Binding RemoveLayerCommand}" Margin="8,0,0,0" />
                                 </StackPanel>

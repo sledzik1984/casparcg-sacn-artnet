@@ -29,6 +29,7 @@ public sealed class SettingsViewModel : ObservableObject
         RemoveLayerCommand = new RelayCommand(RemoveLayer, () => SelectedLayer is not null);
         ApplyCommand = new AsyncCommand(ApplyAsync);
         RevertCommand = new RelayCommand(() => { Load(); Message = ""; });
+        ExportGdtfCommand = new RelayCommand(ExportGdtf);
         Load();
     }
 
@@ -75,6 +76,31 @@ public sealed class SettingsViewModel : ObservableObject
     public ICommand RemoveLayerCommand { get; }
     public ICommand ApplyCommand { get; }
     public ICommand RevertCommand { get; }
+    public ICommand ExportGdtfCommand { get; }
+
+    /// <summary>Saves the GDTF fixture type of one layer, for patching on the desk.</summary>
+    private void ExportGdtf()
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = Core.Gdtf.GdtfExport.FileName,
+            DefaultExt = ".gdtf",
+            Filter = "GDTF fixture type (*.gdtf)|*.gdtf",
+        };
+        if (dialog.ShowDialog() != true)
+            return;
+        try
+        {
+            Core.Gdtf.GdtfExport.Save(dialog.FileName, Core.Gdtf.GdtfExport.CurrentVersion);
+            MessageIsError = false;
+            Message = $"GDTF saved: {dialog.FileName}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageIsError = true;
+            Message = $"Cannot save {dialog.FileName}: {ex.Message}";
+        }
+    }
 
     /// <summary>Discards edits and reloads the configuration in use.</summary>
     public void Load()
