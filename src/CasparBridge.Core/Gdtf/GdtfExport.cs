@@ -62,6 +62,8 @@ public static class GdtfExport
         using var thumb = typeof(GdtfExport).Assembly.GetManifestResourceStream("CasparBridge.Core.Gdtf.thumbnail.png");
         using var buffer = new MemoryStream();
         thumb?.CopyTo(buffer);
+        var folder = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
         using var file = File.Create(path);
         Write(file, version, DateTime.UtcNow, thumb is null ? null : buffer.ToArray());
     }
